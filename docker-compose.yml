@@ -1,0 +1,78 @@
+# docker-compose.yml — запуск PostgreSQL, MinIO и Redis для СметаЭксперт
+# Использование:
+#   docker compose up -d          # запустить все сервисы
+#   docker compose down           # остановить
+#   docker compose logs -f postgres
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: smeta-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: smeta_db
+      POSTGRES_USER: smeta
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-smeta_pass}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smeta -d smeta_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: minio/minio:latest
+    container_name: smeta-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-smeta_admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-smeta_secret_key}
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # Web Console
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # MinIO автоматически создаёт бакет при первом запуске
+  minio-init:
+    image: minio/mc:latest
+    container_name: smeta-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 ${MINIO_ROOT_USER:-smeta_admin} ${MINIO_ROOT_PASSWORD:-smeta_secret_key};
+      mc mb local/smeta-files --ignore-existing;
+      mc anonymous set download local/smeta-files;
+      exit 0;
+      "
+
+  redis:
+    image: redis:7-alpine
+    container_name: smeta-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  postgres_data:
+  minio_data:
+  redis_data:

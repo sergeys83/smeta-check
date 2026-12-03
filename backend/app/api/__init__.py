@@ -1,4 +1,3 @@
-"""__init__.py для app.api"""
-from . import projects, files, dictionaries, checks
+from . import checks
 
-__all__ = ["projects", "files", "dictionaries", "checks"]
+

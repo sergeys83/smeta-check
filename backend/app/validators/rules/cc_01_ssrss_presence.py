@@ -1,0 +1,270 @@
+import re
+from collections import Counter
+from typing import List
+from app.validators.engine import register_rule, AuditIssue
+
+STAGE = "Перекрестные проверки"
+GROUP = "Проверка наличия ЛСР и ОСР (по номерам), указанных в ССРСС"
+
+def _norm_num(val: str) -> str:
+    """Нормализует номер сметы (убирает пробелы и лишние префиксы)."""
+    return re.sub(r"\s+", "", str(val or "")).strip()
+
+@register_rule(code="CC-01-01", name="Проверка наличия ЛСР в ОСР / ССРСС", stage=STAGE, group=GROUP)
+def check_lsr_in_osr_or_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
+    """Проверяет, что каждый загруженный ЛСР указан хотя бы в одном ОСР или ССРСС."""
+    issues = []
+    ssrss_list = package.get("ССРСС", [])
+    osr_list = package.get("ЛСР_ОСР_ИГНОР", package.get("ОСР", []))
+    if not ssrss_list and not osr_list:
+        return issues
+
+    mentioned = set()
+    for doc in ssrss_list + osr_list:
+        for item in doc.get("items", []):
+            if item.get("short_num"):
+                mentioned.add(_norm_num(item["short_num"]))
+            if item.get("reason"):
+                mentioned.add(_norm_num(item["reason"]))
+
+    for lsr in package.get("ЛСР", []):
+        s_num = _norm_num(lsr.get("short_num", ""))
+        f_num = lsr.get("full_num", "")
+        if s_num and s_num not in mentioned:
+            issues.append(AuditIssue(
+                rule_code="CC-01-01",
+                stage=STAGE,
+                group=GROUP,
+                filename=lsr["filename"],
+                doc_type="ЛСР",
+                smeta_num=f_num,
+                check_name=GROUP,
+                description=f"ЛСР ({f_num}) не указан ни в одном ОСР / ССРСС проверяемого пакета сметной документации",
+                actual=s_num,
+                severity="Ошибка",
+            ))
+    return issues
+
+@register_rule(code="CC-01-02", name="Проверка наличия ЛСР, указанных в ССРСС", stage=STAGE, group=GROUP)
+def check_ssrss_lsr_files_exist(package: dict, ctx: dict) -> List[AuditIssue]:
+    """Проверяет, что все ЛСР, перечисленные в ССРСС, присутствуют в загруженном пакете файлов."""
+    issues = []
+    ssrss_list = package.get("ССРСС", [])
+    if not ssrss_list:
+        return issues
+
+    loaded_lsr_nums = {_norm_num(l["short_num"]) for l in package.get("ЛСР", []) if l.get("short_num")}
+    loaded_osr_nums = {_norm_num(o["short_num"]) for o in package.get("ОСР", []) if o.get("short_num")}
+
+    for ssrss in ssrss_list:
+        for item in ssrss.get("items", []):
+            s_num = _norm_num(item.get("short_num", ""))
+            # Номер ЛСР обычно трехсоставной (XX-XX-XX), ОСР — двухсоставной (XX-XX)
+            if re.match(r"^\d{2}-\d{2}-\d{2}", s_num):
+                parent_osr = "-".join(s_num.split("-")[:2])
+                if s_num not in loaded_lsr_nums and parent_osr not in loaded_osr_nums:
+                    issues.append(AuditIssue(
+                        rule_code="CC-01-02",
+                        stage=STAGE,
+                        group=GROUP,
+                        filename=ssrss["filename"],
+                        doc_type="ССРСС",
+                        smeta_num=ssrss.get("full_num", ""),
+                        position=str(item.get("num", "")),
+                        check_name=GROUP,
+                        description=f"Указанный в ССРСС локальный сметный расчет ({item.get('reason') or s_num}) отсутствует в проверяемом пакете документов",
+                        expected=item.get("reason") or s_num,
+                        actual="Отсутствует в пакете",
+                        severity="Ошибка",
+                    ))
+    return issues
+
+@register_rule(code="CC-01-03", name="Проверка наличия ОСР в ССРСС", stage=STAGE, group=GROUP)
+def check_osr_in_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
+    """Проверяет, что каждый загруженный ОСР указан хотя бы в одном ССРСС."""
+    issues = []
+    ssrss_list = package.get("ССРСС", [])
+    osr_list = package.get("ОСР", [])
+    if not ssrss_list or not osr_list:
+        return issues
+
+    ssrss_mentioned = set()
+    for ssrss in ssrss_list:
+        for item in ssrss.get("items", []):
+            if item.get("short_num"):
+                ssrss_mentioned.add(_norm_num(item["short_num"]))
+            if item.get("reason"):
+                ssrss_mentioned.add(_norm_num(item["reason"]))
+
+    for osr in osr_list:
+        s_num = _norm_num(osr.get("short_num", ""))
+        f_num = osr.get("full_num", "")
+        if s_num and s_num not in ssrss_mentioned:
+            issues.append(AuditIssue(
+                rule_code="CC-01-03",
+                stage=STAGE,
+                group=GROUP,
+                filename=osr["filename"],
+                doc_type="ОСР",
+                smeta_num=f_num,
+                check_name=GROUP,
+                description=f"ОСР ({f_num}) (или ЛСР, входящие в состав ОСР) не указан ни в одном ССРСС проверяемого пакета сметной документации",
+                actual=s_num,
+                severity="Ошибка",
+            ))
+    return issues
+
+@register_rule(code="CC-01-04", name="Проверка наличия ОСР, указанных в ССРСС", stage=STAGE, group=GROUP)
+def check_ssrss_osr_files_exist(package: dict, ctx: dict) -> List[AuditIssue]:
+    """Проверяет, что все ОСР, на которые ссылается ССРСС, загружены в пакет."""
+    issues = []
+    ssrss_list = package.get("ССРСС", [])
+    if not ssrss_list:
+        return issues
+
+    loaded_osr_nums = {_norm_num(o["short_num"]) for o in package.get("ОСР", []) if o.get("short_num")}
+
+    for ssrss in ssrss_list:
+        for item in ssrss.get("items", []):
+            s_num = _norm_num(item.get("short_num", ""))
+            # Двухсоставной номер вида 01-02 (не 01-02-01)
+            if re.fullmatch(r"\d{2}-\d{2}", s_num) and s_num not in loaded_osr_nums:
+                issues.append(AuditIssue(
+                    rule_code="CC-01-04",
+                    stage=STAGE,
+                    group=GROUP,
+                    filename=ssrss["filename"],
+                    doc_type="ССРСС",
+                    smeta_num=ssrss.get("full_num", ""),
+                    position=str(item.get("num", "")),
+                    check_name=GROUP,
+                    description=f"Указанный в ССРСС объектный сметный расчет ({item.get('reason') or s_num}) отсутствует в проверяемом пакете документов",
+                    expected=item.get("reason") or s_num,
+                    actual="Отсутствует в пакете",
+                    severity="Ошибка",
+                ))
+    return issues
+
+@register_rule(code="CC-01-05", name="Проверка наличия повторяющихся ЛСР, указанных в ССРСС", stage=STAGE, group=GROUP)
+def check_duplicate_lsr_in_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
+    """Выявляет дублирование одного и того же ЛСР в строках ССРСС."""
+    issues = []
+    for ssrss in package.get("ССРСС", []):
+        lsr_refs = [
+            _norm_num(it["short_num"])
+            for it in ssrss.get("items", [])
+            if re.match(r"^\d{2}-\d{2}-\d{2}", _norm_num(it.get("short_num", "")))
+        ]
+        for num, cnt in Counter(lsr_refs).items():
+            if cnt > 1:
+                issues.append(AuditIssue(
+                    rule_code="CC-01-05",
+                    stage=STAGE,
+                    group=GROUP,
+                    filename=ssrss["filename"],
+                    doc_type="ССРСС",
+                    smeta_num=ssrss.get("full_num", ""),
+                    check_name=GROUP,
+                    description=f"В ССРСС обнаружено дублирование локального сметного расчета ({num}) — указан {cnt} раз(а)",
+                    expected="1",
+                    actual=str(cnt),
+                    severity="Ошибка",
+                ))
+    return issues
+
+@register_rule(code="CC-01-06", name="Проверка наличия повторяющихся ОСР, указанных в ССРСС", stage=STAGE, group=GROUP)
+def check_duplicate_osr_in_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
+    """Выявляет дублирование одного и того же ОСР в строках ССРСС."""
+    issues = []
+    for ssrss in package.get("ССРСС", []):
+        osr_refs = [
+            _norm_num(it["short_num"])
+            for it in ssrss.get("items", [])
+            if re.fullmatch(r"\d{2}-\d{2}", _norm_num(it.get("short_num", "")))
+        ]
+        for num, cnt in Counter(osr_refs).items():
+            if cnt > 1:
+                issues.append(AuditIssue(
+                    rule_code="CC-01-06",
+                    stage=STAGE,
+                    group=GROUP,
+                    filename=ssrss["filename"],
+                    doc_type="ССРСС",
+                    smeta_num=ssrss.get("full_num", ""),
+                    check_name=GROUP,
+                    description=f"В ССРСС обнаружено дублирование объектного сметного расчета ({num}) — указан {cnt} раз(а)",
+                    expected="1",
+                    actual=str(cnt),
+                    severity="Ошибка",
+                ))
+    return issues
+
+@register_rule(code="CC-01-07", name="Проверка оформления ЛСР и ОСР в ССРСС", stage=STAGE, group=GROUP)
+def check_lsr_osr_formatting_in_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
+    """Проверяет корректность формата шифра/номера ЛСР и ОСР в графе обоснования ССРСС."""
+    issues = []
+    for ssrss in package.get("ССРСС", []):
+        for item in ssrss.get("items", []):
+            reason = (item.get("reason") or "").strip()
+            if not reason:
+                issues.append(AuditIssue(
+                    rule_code="CC-01-07",
+                    stage=STAGE,
+                    group=GROUP,
+                    filename=ssrss["filename"],
+                    doc_type="ССРСС",
+                    smeta_num=ssrss.get("full_num", ""),
+                    position=str(item.get("num", "")),
+                    check_name=GROUP,
+                    description=f"В позиции ССРСС №{item.get('num')} ({item.get('name')}) не заполнено обоснование (номер ЛСР/ОСР)",
+                    expected="Номер формата XX-XX или XX-XX-XX",
+                    actual="Пусто",
+                    severity="Замечание",
+                ))
+            elif not re.search(r"\d{2}-\d{2}(?:-\d{2})?", reason):
+                issues.append(AuditIssue(
+                    rule_code="CC-01-07",
+                    stage=STAGE,
+                    group=GROUP,
+                    filename=ssrss["filename"],
+                    doc_type="ССРСС",
+                    smeta_num=ssrss.get("full_num", ""),
+                    position=str(item.get("num", "")),
+                    check_name=GROUP,
+                    description=f"Некорректный формат номера ЛСР/ОСР в обосновании позиции ССРСС №{item.get('num')}: '{reason}'",
+                    expected="Формат XX-XX или XX-XX-XX",
+                    actual=reason,
+                    severity="Замечание",
+                ))
+    return issues
+
+@register_rule(code="CC-01-08", name="Проверка соответствия уровня цен в сметных документах", stage=STAGE, group=GROUP)
+def check_price_level_consistency(package: dict, ctx: dict) -> List[AuditIssue]:
+    """Проверяет согласованность уровня цен (базисный/текущий) между ССРСС, ОСР и ЛСР."""
+    issues = []
+    ssrss_list = package.get("ССРСС", [])
+    if not ssrss_list:
+        return issues
+
+    ssrss_levels = {s.get("price_level") for s in ssrss_list if s.get("price_level")}
+    # Если загружен только один ССРСС (например, только текущий), проверяем соответствие ОСР
+    if len(ssrss_levels) == 1:
+        expected_lvl = next(iter(ssrss_levels))
+        lvl_names = {"current": "текущий", "base": "базисный"}
+        for osr in package.get("ОСР", []):
+            osr_lvl = osr.get("price_level")
+            if osr_lvl and osr_lvl != expected_lvl:
+                issues.append(AuditIssue(
+                    rule_code="CC-01-08",
+                    stage=STAGE,
+                    group=GROUP,
+                    filename=osr["filename"],
+                    doc_type="ОСР",
+                    smeta_num=osr.get("full_num", ""),
+                    check_name=GROUP,
+                    description=f"Уровень цен ОСР ({lvl_names.get(osr_lvl, osr_lvl)}) не соответствует уровню цен ССРСС ({lvl_names.get(expected_lvl, expected_lvl)})",
+                    expected=lvl_names.get(expected_lvl, expected_lvl),
+                    actual=lvl_names.get(osr_lvl, osr_lvl),
+                    severity="Ошибка",
+                ))
+    return issues

@@ -67,21 +67,30 @@ export function AuditDropzone({
         <p className="text-slate-700 font-medium mb-1">
           Перетащите файлы сюда или выберите способ загрузки
         </p>
-        <p className="text-xs text-slate-500 mb-4">Поддерживаются: .gge, .xml, .gsfx</p>
-        <div className="flex gap-3 justify-center">
+        <p className="text-xs text-slate-500 mb-1">
+          Поддерживаются: .gge, .xml, .gsfx — можно выбрать сразу несколько файлов или всю папку
+        </p>
+        <p className="text-xs text-slate-400 mb-4">
+          В диалоге выбора зажмите <kbd className="rounded bg-slate-200 px-1 font-mono">Ctrl</kbd>
+          {" "}или{" "}
+          <kbd className="rounded bg-slate-200 px-1 font-mono">Shift</kbd>
+          {" "}для нескольких файлов; <kbd className="rounded bg-slate-200 px-1 font-mono">Ctrl+A</kbd>{" "}
+          — выделить все в папке
+        </p>
+        <div className="flex flex-wrap gap-3 justify-center">
           <button
             type="button"
             onClick={() => folderInputRef.current?.click()}
             className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700"
           >
-            <FolderUp className="size-4" /> Загрузить папку
+            <FolderUp className="size-4" /> Выбрать всю папку
           </button>
           <button
             type="button"
             onClick={() => filesInputRef.current?.click()}
             className="inline-flex items-center gap-2 rounded-lg bg-slate-600 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700"
           >
-            <FileCode className="size-4" /> Выбрать файлы
+            <FileCode className="size-4" /> Выбрать несколько файлов
           </button>
         </div>
 

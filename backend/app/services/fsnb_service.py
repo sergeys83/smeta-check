@@ -6,6 +6,62 @@ from lxml import etree
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 FSNB_DIR = PROJECT_ROOT / "infra" / "dictionaries" / "FSNB-2022"
 DB_PATH = PROJECT_ROOT / "infra" / "dictionaries" / "fsnb2022.db"
+FSNB_2020_DIR = PROJECT_ROOT / "infra" / "dictionaries" / "FSNB-2020"
+DB_2020_PATH = PROJECT_ROOT / "infra" / "dictionaries" / "fsnb2020.db"
+
+
+def init_fsnb2020_db() -> None:
+    """Создает отдельную SQLite-базу fsnb2020.db для хранения ФСНБ-2020 (ФЕР, ГЭСН-2020, ФССЦ, ФСЭМ)."""
+    DB_2020_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(DB_2020_PATH) as conn:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS fsnb_sources (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                prefix TEXT,
+                decree TEXT,
+                filename TEXT UNIQUE,
+                records_count INTEGER DEFAULT 0,
+                loaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE IF NOT EXISTS fsnb_norms (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                prefix TEXT,
+                code TEXT,
+                name TEXT,
+                unit TEXT,
+                nr_code TEXT,
+                sp_code TEXT,
+                cost REAL DEFAULT 0,
+                salary REAL DEFAULT 0,
+                machines REAL DEFAULT 0,
+                salary_mach REAL DEFAULT 0,
+                materials REAL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS fsnb_norm_resources (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                norm_code TEXT,
+                prefix TEXT,
+                res_code TEXT,
+                res_name TEXT,
+                unit TEXT,
+                quantity REAL,
+                is_abstract INTEGER DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS fsbc_prices (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                prefix TEXT,
+                code TEXT,
+                name TEXT,
+                unit TEXT,
+                cost REAL,
+                salary_mach REAL
+            );
+            CREATE INDEX IF NOT EXISTS idx_2020_norms_code ON fsnb_norms(code, prefix);
+            CREATE INDEX IF NOT EXISTS idx_2020_res_norm ON fsnb_norm_resources(norm_code, prefix);
+            CREATE INDEX IF NOT EXISTS idx_2020_prices_code ON fsbc_prices(code, prefix);
+        """)
 
 
 def init_fsnb_db() -> None:
@@ -351,21 +407,51 @@ def index_all_supplements(force: bool = False) -> dict[str, dict[str, int]]:
             summary[folder.name] = index_supplement(folder.name, force=force)
     return summary
 
-
 def find_norm(
-    code: str, code_prefix: str | None = None, supplement: str | None = None
+    code: str,
+    code_prefix: str | None = None,
+    supplement: str | None = None,
+    base_year: str = "2022",
 ) -> dict[str, Any] | None:
-    """Поиск расценки ГЭСН по коду (например, '01-01-001-01') с возвратом ее ресурсов и НР/СП."""
+    """Поиск расценки ГЭСН/ФЕР по коду с автовыбором базы 2020 или 2022."""
+    clean_code = code.strip()
+    pref = (code_prefix or "").strip()
+    use_2020 = str(base_year) == "2020" or pref.upper().startswith(("ФЕР", "ФССЦ", "ФСЭМ"))
+
+    if use_2020:
+        if not DB_2020_PATH.exists():
+            return None
+        with sqlite3.connect(DB_2020_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            query = "SELECT *, prefix AS code_prefix, '2020' AS base_year FROM fsnb_norms WHERE code = ?"
+            params: list[Any] = [clean_code]
+            if pref:
+                query += " AND prefix = ?"
+                params.append(pref)
+            row = conn.execute(query + " LIMIT 1", params).fetchone()
+            if not row:
+                return None
+            norm_dict = dict(row)
+            res_rows = conn.execute(
+                """
+                SELECT res_code, res_name, unit, quantity, is_abstract
+                FROM fsnb_norm_resources
+                WHERE norm_code = ? AND prefix = ?
+                """,
+                (norm_dict["code"], norm_dict["prefix"]),
+            ).fetchall()
+            norm_dict["resources"] = [dict(r) for r in res_rows]
+            return norm_dict
+
     if not DB_PATH.exists():
         return None
-    clean_code = code.strip()
     with sqlite3.connect(DB_PATH) as conn:
         conn.row_factory = sqlite3.Row
-        query = "SELECT * FROM fsnb_norms WHERE code = ?"
-        params: list[Any] = [clean_code]
-        if code_prefix:
+        query = "SELECT *, '2022' AS base_year FROM fsnb_norms WHERE code = ?"
+        params = [clean_code]
+        if pref:
             query += " AND code_prefix = ?"
-            params.append(code_prefix.strip())
+            params.append(pref)
         if supplement:
             query += " AND supplement = ?"
             params.append(supplement.strip())
@@ -388,21 +474,225 @@ def find_norm(
         return norm_dict
 
 
-def find_resource(code: str, supplement: str | None = None) -> dict[str, Any] | None:
-    """Поиск ресурса ФСБЦ по коду КСР ('01.1.01.01-0002' или '91.01.01-014')."""
+def find_resource(
+    code: str,
+    supplement: str | None = None,
+    base_year: str = "2022",
+) -> dict[str, Any] | None:
+    """Поиск ресурса ФСБЦ (2022) или ФССЦ/ФСЭМ (2020) по коду."""
+    clean_code = code.strip()
+    if str(base_year) == "2020":
+        if not DB_2020_PATH.exists():
+            return None
+        with sqlite3.connect(DB_2020_PATH) as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT *, cost AS price_base, '2020' AS base_year FROM fsbc_prices WHERE code = ? LIMIT 1",
+                (clean_code,),
+            ).fetchone()
+            return dict(row) if row else None
+
     if not DB_PATH.exists():
         return None
-    clean_code = code.strip()
     with sqlite3.connect(DB_PATH) as conn:
         conn.row_factory = sqlite3.Row
         if supplement:
             row = conn.execute(
-                "SELECT * FROM fsbc_prices WHERE code = ? AND supplement = ? LIMIT 1",
+                "SELECT *, '2022' AS base_year FROM fsbc_prices WHERE code = ? AND supplement = ? LIMIT 1",
                 (clean_code, supplement.strip()),
             ).fetchone()
         else:
             row = conn.execute(
-                "SELECT * FROM fsbc_prices WHERE code = ? ORDER BY supplement DESC LIMIT 1",
+                "SELECT *, '2022' AS base_year FROM fsbc_prices WHERE code = ? ORDER BY supplement DESC LIMIT 1",
                 (clean_code,),
             ).fetchone()
         return dict(row) if row else None
+
+    
+def _parse_fer_or_gesn_2020_xml(xml_path: Path, fname: str, conn: sqlite3.Connection) -> tuple[int, str]:
+    """Потоковый парсер ГЭСН/ФЕР/ФССЦпг из базы ФСНБ-2020 с сохранением базисных цен."""
+    decree = ""
+    prefix = ""
+    begin_name = ""
+    norms_batch = []
+    res_batch = []
+    total_norms = 0
+
+    for event, elem in etree.iterparse(str(xml_path), events=("start", "end")):
+        tag = etree.QName(elem).localname
+
+        if event == "start":
+            if tag == "ResourceCategory":
+                prefix = elem.get("CodePrefix", "") or Path(fname).stem
+            elif tag == "NameGroup":
+                begin_name = (elem.get("BeginName") or "").strip()
+        else:
+            if tag == "Decree" and not decree:
+                decree = (elem.get("Name") or "").strip()
+
+            elif tag == "Work":
+                code = (elem.get("Code") or "").strip()
+                end_name = (elem.get("EndName") or "").strip()
+                full_name = f"{begin_name} {end_name}".strip() if begin_name else end_name
+                unit = (elem.get("MeasureUnit") or "").strip()
+
+                # НР и СП (обычный ReasonItem или Overhead/Profit в ФССЦпг)
+                nr_code, sp_code = "", ""
+                reason = elem.find(".//NrSp/ReasonItem")
+                if reason is not None:
+                    nr_code = (reason.get("Nr") or "").strip()
+                    sp_code = (reason.get("Sp") or "").strip()
+                else:
+                    ovh = elem.find(".//Overhead")
+                    prof = elem.find(".//Profit")
+                    if ovh is not None:
+                        nr_code = f"{ovh.get('Percent', '')}%".strip("%")
+                    if prof is not None:
+                        sp_code = f"{prof.get('Percent', '')}%".strip("%")
+
+                # Базисные цены в уровне 01.01.2000
+                price_node = elem.find(".//Prices/Price")
+                cost_v = float(price_node.get("Cost") or 0) if price_node is not None else 0.0
+                sal_v = float(price_node.get("Salary") or 0) if price_node is not None else 0.0
+                mach_v = float(price_node.get("Machines") or 0) if price_node is not None else 0.0
+                sal_m_v = float(price_node.get("SalaryMach") or 0) if price_node is not None else 0.0
+                mat_v = float(price_node.get("Materials") or 0) if price_node is not None else 0.0
+
+                norms_batch.append(
+                    (prefix, code, full_name, unit, nr_code, sp_code, cost_v, sal_v, mach_v, sal_m_v, mat_v)
+                )
+                total_norms += 1
+
+                # Вложенные ресурсы нормы
+                for res in elem.xpath("./Resources/Resource | ./Resources/AbstractResource"):
+                    is_abs = 1 if etree.QName(res).localname == "AbstractResource" else 0
+                    r_code = (res.get("Code") or "").strip()
+                    r_name = (res.get("EndName") or res.get("Name") or "").strip()
+                    r_unit = (res.get("MeasureUnit") or "").strip()
+                    try:
+                        r_qty = float(str(res.get("Quantity") or 0).replace(",", "."))
+                    except ValueError:
+                        r_qty = 0.0
+                    res_batch.append((code, prefix, r_code, r_name, r_unit, r_qty, is_abs))
+
+                if len(norms_batch) >= 3000:
+                    conn.executemany(
+                        """INSERT INTO fsnb_norms
+                           (prefix, code, name, unit, nr_code, sp_code, cost, salary, machines, salary_mach, materials)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        norms_batch,
+                    )
+                    norms_batch.clear()
+                if len(res_batch) >= 10000:
+                    conn.executemany(
+                        """INSERT INTO fsnb_norm_resources
+                           (norm_code, prefix, res_code, res_name, unit, quantity, is_abstract)
+                           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                        res_batch,
+                    )
+                    res_batch.clear()
+
+                elem.clear()
+                while elem.getprevious() is not None:
+                    del elem.getparent()[0]
+
+            elif tag == "NameGroup":
+                begin_name = ""
+                elem.clear()
+
+    if norms_batch:
+        conn.executemany(
+            """INSERT INTO fsnb_norms
+               (prefix, code, name, unit, nr_code, sp_code, cost, salary, machines, salary_mach, materials)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            norms_batch,
+        )
+    if res_batch:
+        conn.executemany(
+            """INSERT INTO fsnb_norm_resources
+               (norm_code, prefix, res_code, res_name, unit, quantity, is_abstract)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            res_batch,
+        )
+
+    return total_norms, decree
+
+
+def index_fsnb2020(force: bool = False) -> dict:
+    """Индексирует все XML-файлы из папки infra/dictionaries/FSNB-2020 в отдельный файл fsnb2020.db."""
+    if not FSNB_2020_DIR.exists():
+        raise FileNotFoundError(f"Папка {FSNB_2020_DIR} не найдена")
+
+    init_fsnb2020_db()
+    stats = {"indexed_files": [], "skipped_files": [], "total_records": 0}
+
+    with sqlite3.connect(DB_2020_PATH) as conn:
+        if force:
+            conn.executescript("DELETE FROM fsnb_sources; DELETE FROM fsnb_norms; DELETE FROM fsnb_norm_resources; DELETE FROM fsbc_prices;")
+
+        for xml_path in sorted(FSNB_2020_DIR.glob("*.xml")):
+            fname = xml_path.name
+            exists = conn.execute("SELECT 1 FROM fsnb_sources WHERE filename = ?", (fname,)).fetchone()
+            if exists and not force:
+                stats["skipped_files"].append(fname)
+                continue
+
+            if fname.startswith(("ФССЦ", "ФСЭМ")) and not fname.startswith("ФССЦпг"):
+                count, decree =  _parse_fssc_2020_xml(xml_path, fname, conn)
+            else:
+                count, decree = _parse_fer_or_gesn_2020_xml(xml_path, fname, conn)
+
+            prefix = xml_path.stem
+            conn.execute(
+                "INSERT OR REPLACE INTO fsnb_sources (prefix, decree, filename, records_count) VALUES (?, ?, ?, ?)",
+                (prefix, decree, fname, count),
+            )
+            stats["indexed_files"].append({"file": fname, "records": count})
+            stats["total_records"] += count
+
+    return stats
+
+def _parse_fssc_2020_xml(xml_path: Path, fname: str, conn: sqlite3.Connection) -> tuple[int, str]:
+    """Потоковый парсер ФССЦ и ФСЭМ из базы ФСНБ-2020."""
+    act_num, act_date = "", ""
+    prefix = Path(fname).stem  # ФССЦ или ФСЭМ
+    batch = []
+    total = 0
+
+    for event, elem in etree.iterparse(str(xml_path), events=("end",)):
+        tag = etree.QName(elem).localname
+
+        if tag == "ApprovingActNumber":
+            act_num = (elem.text or "").strip()
+        elif tag == "ApprovingActDate":
+            act_date = (elem.text or "").strip()
+        elif tag == "Resource":
+            code = (elem.get("Code") or "").strip()
+            name = (elem.get("Name") or "").strip()
+            unit = (elem.get("MeasureUnit") or "").strip()
+
+            price_node = elem.find(".//Prices/Price")
+            cost_val = float(price_node.get("Cost") or 0) if price_node is not None else 0.0
+            sal_mach_val = float(price_node.get("SalaryMach") or 0) if price_node is not None else 0.0
+
+            batch.append((prefix, code, name, unit, cost_val, sal_mach_val))
+            total += 1
+
+            if len(batch) >= 5000:
+                conn.executemany(
+                    "INSERT INTO fsbc_prices (prefix, code, name, unit, cost, salary_mach) VALUES (?, ?, ?, ?, ?, ?)",
+                    batch,
+                )
+                batch.clear()
+            elem.clear()
+            while elem.getprevious() is not None:
+                del elem.getparent()[0]
+
+    if batch:
+        conn.executemany(
+            "INSERT INTO fsbc_prices (prefix, code, name, unit, cost, salary_mach) VALUES (?, ?, ?, ?, ?, ?)",
+            batch,
+        )
+
+    decree = f"Приказ Минстроя России № {act_num} от {act_date}".strip() if act_num else ""
+    return total, decree

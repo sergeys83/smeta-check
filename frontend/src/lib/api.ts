@@ -1,61 +1,98 @@
 /**
- * API-клиент для общения с FastAPI-бэкендом СметаЭксперт.
- * Использует относительные пути — Next.js проксирует на FastAPI через next.config.ts rewrites.
+ * API-клиент для нового бэкенда СметаЭксперт v2.0.
+ *
+ * Все маршруты бэкенда живут под /api/checks и проксируются на FastAPI
+ * через next.config.ts rewrites, поэтому используем относительные пути.
  */
 
-export interface Project {
-  id: string;
-  name: string;
+// ---- Типы ответов бэкенда (соответствуют app/validators/engine.py) ----
+
+export interface AuditRule {
   code: string;
+  name: string;
   stage: string;
-  region: string;
-  base_year: number;
-  vat_rate: number;
-  created_at: string;
+  group: string;
 }
 
-export interface Position {
-  id: string;
-  project_id: string;
-  chapter: number;
-  number: string;
-  fsnb_code: string | null;
-  name: string;
-  unit: string;
-  quantity: number;
-  unit_cost: number;
-  overhead: number;
-  profit: number;
+export interface AuditIssue {
+  rule_code: string;
+  stage: string;
+  group: string;
+  filename: string;
+  doc_type: string; // ЛСР | ОСР | ССРСС | КА | ВОР | ""
+  smeta_num: string;
+  position: string;
+  check_name: string;
+  description: string;
+  expected: string;
+  actual: string;
+  severity: "Ошибка" | "Замечание" | "Уведомление";
+}
+
+export interface DocCosts {
+  total?: number;
+  building?: number;
+  mounting?: number;
+  equipment?: number;
+  other?: number;
+  idle_total?: number;
+  has_idle?: boolean;
+}
+
+export interface DocItem {
+  num?: string;
+  code?: string;
+  name?: string;
+  unit?: string;
+  qty?: number;
+  total_base?: number;
+  total_cur?: number;
+  total?: number;
+  is_work?: boolean;
+  is_sub_resource?: boolean;
+  vor_links?: { file: string; pos: string }[];
+  has_unlinked_refined?: boolean;
+  reason?: string;
+  short_num?: string;
+  est_type?: string;
+  link_file?: string;
+  type?: string;
+  res_type?: string;
+  offers_count?: number;
+  has_client_letter?: boolean;
+}
+
+export interface PackageDocument {
+  doc_type: "ЛСР" | "ОСР" | "ССРСС" | "ВОР" | "КА" | string;
+  method?: string; // для ЛСР: БИМ | РИМ
+  filename: string;
+  short_num?: string;
+  full_num?: string;
+  name?: string;
+  reason?: string;
+  price_level?: string;
+  costs?: DocCosts;
+  items?: DocItem[];
+}
+
+export interface AuditSummary {
   total: number;
-  labor_cost: number | null;
-  machine_cost: number | null;
+  errors: number;
+  remarks: number;
+  notices: number;
 }
 
-export interface FsnbItem {
-  id: string;
-  code: string;
-  chapter: number;
-  name: string;
-  unit: string;
-  base_cost: number;
+export interface AuditResponse {
+  documents: PackageDocument[];
+  protocol_all: AuditIssue[];
+  protocol_by_document: Record<string, AuditIssue[]>;
+  summary: AuditSummary;
 }
 
-export interface CheckResult {
-  id: string;
-  project_id: string;
-  rule_id: string;
-  position_id: string | null;
-  message: string;
-  severity: "critical" | "warning" | "info";
-  status: "open" | "resolved" | "ignored";
-  created_at: string;
-}
+// ---- Методы ----
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(url, {
-    ...init,
-    headers: { "Content-Type": "application/json", ...init?.headers },
-  });
+async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(url, init);
   if (!r.ok) {
     const err = await r.json().catch(() => ({ detail: r.statusText }));
     throw new Error(err.detail || `Ошибка запроса: ${r.status}`);
@@ -64,36 +101,46 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  listProjects: () => request<Project[]>("/api/projects"),
-  createProject: (data: Partial<Project>) =>
-    request<Project>("/api/projects", { method: "POST", body: JSON.stringify(data) }),
-  getProject: (id: string) => request<Project>(`/api/projects/${id}`),
+  /** GET /api/checks/rules — список доступных правил. */
+  listRules: () => getJson<{ rules: AuditRule[] }>("/api/checks/rules"),
 
-  listPositions: (projectId: string) =>
-    request<Position[]>(`/api/projects/${projectId}/positions`),
-
-  searchFsnb: (search: string, chapter?: number) => {
+  /** POST /api/checks/audit — пакетная проверка, возвращает JSON с протоколом и документами. */
+  runAudit: (files: File[], rules: string[] | null, isReexamination: boolean) => {
+    const form = new FormData();
+    for (const f of files) form.append("files", f, f.name);
     const params = new URLSearchParams();
-    if (search) params.set("search", search);
-    if (chapter) params.set("chapter", String(chapter));
-    return request<FsnbItem[]>(`/api/dictionaries/fsnb?${params}`);
+    params.set("is_reexamination", String(isReexamination));
+    if (rules && rules.length > 0) for (const r of rules) params.append("rules", r);
+    return getJson<AuditResponse>(`/api/checks/audit?${params.toString()}`, {
+      method: "POST",
+      body: form,
+    });
   },
 
-  runChecks: (projectId: string) =>
-    request<{ summary: { critical: number; warning: number; info: number; total: number }; results: CheckResult[] }>(
-      `/api/checks/run/${projectId}`,
-      { method: "POST" },
-    ),
-
-  getCheckResults: (projectId: string) =>
-    request<{ results: CheckResult[] }>(`/api/checks/${projectId}`),
-
-  uploadFile: (projectId: string, file: File) => {
+  /** POST /api/checks/audit-excel — скачивает Protocol_Audit.xlsx с теми же параметрами. */
+  downloadExcel: async (files: File[], rules: string[] | null, isReexamination: boolean) => {
     const form = new FormData();
-    form.append("file", file);
-    return fetch(`/api/files/upload/${projectId}`, { method: "POST", body: form }).then((r) => {
-      if (!r.ok) throw new Error("Ошибка загрузки");
-      return r.json();
+    for (const f of files) form.append("files", f, f.name);
+    const params = new URLSearchParams();
+    params.set("is_reexamination", String(isReexamination));
+    if (rules && rules.length > 0) for (const r of rules) params.append("rules", r);
+
+    const r = await fetch(`/api/checks/audit-excel?${params.toString()}`, {
+      method: "POST",
+      body: form,
     });
+    if (!r.ok) {
+      const err = await r.text().catch(() => r.statusText);
+      throw new Error(err || `Ошибка запроса: ${r.status}`);
+    }
+    const blob = await r.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "Protocol_Audit.xlsx";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
   },
 };

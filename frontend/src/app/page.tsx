@@ -1,104 +1,229 @@
-/**
- * Главная страница: Drag-and-Drop загрузка пакета документов.
- *
- * Пользователь перетаскивает .pdf, .gge, .xml, .xlsx файлы смет,
- * создаётся новый проект и запускается проверка.
- */
 "use client";
 
-import { useCallback, useState } from "react";
-import { useDropzone } from "react-dropzone";
-import { useRouter } from "next/navigation";
-import { UploadCloud, FileCode, FileSpreadsheet, FileText } from "lucide-react";
+import { useEffect, useState } from "react";
+import { CircleAlert, TriangleAlert, Info, Loader2, Download, PlayCircle } from "lucide-react";
+import { api, type AuditRule, type AuditResponse } from "@/lib/api";
+import { AuditDropzone } from "@/components/AuditDropzone";
+import { RulesSelector } from "@/components/RulesSelector";
+import { ProtocolTable } from "@/components/ProtocolTable";
+import { DocumentsList } from "@/components/DocumentsList";
 
 export default function Home() {
-  const router = useRouter();
-  const [uploading, setUploading] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
+  const [rules, setRules] = useState<AuditRule[]>([]);
+  const [selectedRules, setSelectedRules] = useState<string[]>([]);
+  const [isReexamine, setIsReexamine] = useState(false);
+  const [loadingRules, setLoadingRules] = useState(true);
 
-  const onDrop = useCallback(
-    async (files: File[]) => {
-      if (files.length === 0) return;
-      setUploading(true);
-      try {
-        // 1. Создаём проект
-        const project = await fetch("/api/projects", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name: `Проверка от ${new Date().toLocaleDateString("ru-RU")}`,
-            code: `CHK-${Date.now().toString().slice(-6)}`,
-          }),
-        }).then((r) => r.json());
+  const [running, setRunning] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<AuditResponse | null>(null);
 
-        // 2. Загружаем файлы по очереди
-        for (const file of files) {
-          const form = new FormData();
-          form.append("file", file);
-          await fetch(`/api/files/upload/${project.id}`, { method: "POST", body: form });
-        }
+  useEffect(() => {
+    let alive = true;
+    setLoadingRules(true);
+    api
+      .listRules()
+      .then((data) => {
+        if (!alive) return;
+        setRules(data.rules);
+        setSelectedRules(data.rules.map((r) => r.code));
+      })
+      .catch((e: Error) => alive && setError(`Не удалось загрузить список правил: ${e.message}`))
+      .finally(() => alive && setLoadingRules(false));
+    return () => {
+      alive = false;
+    };
+  }, []);
 
-        // 3. Переходим на страницу проверки
-        router.push(`/project/${project.id}`);
-      } finally {
-        setUploading(false);
-      }
-    },
-    [router],
-  );
+  const canRun = files.length > 0 && !running;
 
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({
-    onDrop,
-    accept: {
-      "application/pdf": [".pdf"],
-      "application/xml": [".gge", ".xml"],
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
-      "application/vnd.ms-excel": [".xls"],
-    },
-  });
+  const runAudit = async () => {
+    if (!canRun) return;
+    setError(null);
+    setResult(null);
+    setRunning(true);
+    try {
+      const res = await api.runAudit(files, selectedRules, isReexamine);
+      setResult(res);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Неизвестная ошибка при проверке");
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const downloadExcel = async () => {
+    if (files.length === 0) return;
+    setDownloading(true);
+    setError(null);
+    try {
+      await api.downloadExcel(files, selectedRules, isReexamine);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось выгрузить Excel");
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 p-8">
-      <div className="text-center mb-8">
-        <h1 className="text-3xl font-bold text-slate-900">СметаЭксперт</h1>
-        <p className="text-slate-600 mt-2">Загрузите пакет сметной документации для проверки</p>
-      </div>
+    <main className="min-h-screen bg-slate-50">
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto max-w-6xl px-6 py-5">
+          <h1 className="text-2xl font-bold text-slate-900">СметаЭксперт</h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Пакетная проверка сметной документации (.gge / .gsfx / .xml) по XSD-схемам Минстроя и
+            перекрёстным правилам
+          </p>
+        </div>
+      </header>
 
-      <div
-        {...getRootProps()}
-        className="w-full max-w-2xl border-2 border-dashed border-slate-300 rounded-xl p-16 text-center bg-white cursor-pointer hover:border-emerald-500 hover:bg-emerald-50/30 transition-colors"
-      >
-        <input {...getInputProps()} />
-        {uploading ? (
-          <div className="text-emerald-600">Загрузка и разбор файлов...</div>
-        ) : isDragActive ? (
-          <div>
-            <UploadCloud className="size-12 text-emerald-500 mx-auto mb-3" />
-            <div className="text-lg font-medium text-slate-800">Отпустите файлы здесь</div>
+      <div className="mx-auto max-w-6xl px-6 py-8 space-y-6">
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">
+            1. Загрузка пакета документов
+          </h2>
+          <AuditDropzone files={files} onFilesChange={setFiles} />
+        </section>
+
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">
+            2. Настройки проверки
+          </h2>
+
+          <label className="mb-3 flex items-start gap-2 text-sm text-slate-700">
+            <input
+              type="checkbox"
+              checked={isReexamine}
+              onChange={(e) => setIsReexamine(e.target.checked)}
+              className="mt-0.5 size-4 rounded border-slate-300"
+            />
+            <span>
+              <span className="font-medium">Повторная экспертиза</span> — не требовать обязательных
+              ссылок на ВОР
+            </span>
+          </label>
+
+          <div className="text-sm font-medium text-slate-700 mb-2">
+            Правила проверки{" "}
+            <span className="text-slate-400">
+              (XSD-схема Минстроя проверяется всегда)
+            </span>
+            :
           </div>
-        ) : (
-          <div>
-            <UploadCloud className="size-12 text-slate-400 mx-auto mb-3" />
-            <div className="text-lg font-medium text-slate-700 mb-1">Перетащите файлы или нажмите</div>
-            <div className="text-sm text-slate-500">PDF, GGE, XML, XLSX — до 20 МБ каждый</div>
+
+          {loadingRules ? (
+            <div className="flex items-center gap-2 text-sm text-slate-500">
+              <Loader2 className="size-4 animate-spin" /> Загрузка списка правил…
+            </div>
+          ) : (
+            <RulesSelector
+              rules={rules}
+              selected={selectedRules}
+              onChange={setSelectedRules}
+            />
+          )}
+        </section>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={!canRun}
+            onClick={runAudit}
+            className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+          >
+            {running ? (
+              <>
+                <Loader2 className="size-4 animate-spin" /> Идёт проверка…
+              </>
+            ) : (
+              <>
+                <PlayCircle className="size-4" /> Запустить проверку
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={files.length === 0 || downloading}
+            onClick={downloadExcel}
+            className="inline-flex items-center gap-2 rounded-lg bg-slate-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300"
+            title="Запускает проверку и сразу скачивает Protocol_Audit.xlsx по шаблону из templates/"
+          >
+            {downloading ? (
+              <>
+                <Loader2 className="size-4 animate-spin" /> Формирование Excel…
+              </>
+            ) : (
+              <>
+                <Download className="size-4" /> Скачать Excel-протокол
+              </>
+            )}
+          </button>
+
+          {files.length > 0 && (
+            <span className="text-xs text-slate-500">
+              Файлов: {files.length}
+              {selectedRules.length > 0 && ` · правил: ${selectedRules.length}`}
+            </span>
+          )}
+        </div>
+
+        {error && (
+          <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+            {error}
           </div>
         )}
-      </div>
 
-      <div className="grid grid-cols-3 gap-4 mt-8 w-full max-w-2xl">
-        <FormatCard icon={<FileText className="size-6 text-red-500" />} title="PDF" desc="Сканы и электронные сметы" />
-        <FormatCard icon={<FileCode className="size-6 text-emerald-500" />} title="GGE/XML" desc="Экспорт из ГрандСметы" />
-        <FormatCard icon={<FileSpreadsheet className="size-6 text-blue-500" />} title="Excel" desc="xlsx/xls таблицы" />
+        {result && (
+          <section className="space-y-5">
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
+              3. Результаты проверки
+            </h2>
+
+            <SummaryRow summary={result.summary} />
+
+            <div>
+              <h3 className="mb-2 text-sm font-semibold text-slate-700">
+                Документы пакета ({result.documents.length})
+              </h3>
+              <DocumentsList documents={result.documents} />
+            </div>
+
+            <div>
+              <h3 className="mb-2 text-sm font-semibold text-slate-700">
+                Протокол проверок ({result.protocol_all.length})
+              </h3>
+              <ProtocolTable issues={result.protocol_all} />
+            </div>
+          </section>
+        )}
       </div>
-    </div>
+    </main>
   );
 }
 
-function FormatCard({ icon, title, desc }: { icon: React.ReactNode; title: string; desc: string }) {
+function SummaryRow({ summary }: { summary: AuditResponse["summary"] }) {
+  const cards = [
+    { label: "Всего", value: summary.total, icon: Info, color: "text-slate-700", bg: "bg-slate-100" },
+    { label: "Ошибки", value: summary.errors, icon: CircleAlert, color: "text-rose-700", bg: "bg-rose-100" },
+    { label: "Замечания", value: summary.remarks, icon: TriangleAlert, color: "text-amber-700", bg: "bg-amber-100" },
+    { label: "Уведомления", value: summary.notices, icon: Info, color: "text-sky-700", bg: "bg-sky-100" },
+  ];
   return (
-    <div className="rounded-lg border border-slate-200 bg-white p-4 text-center">
-      <div className="flex justify-center mb-2">{icon}</div>
-      <div className="text-sm font-medium text-slate-800">{title}</div>
-      <div className="text-xs text-slate-500 mt-0.5">{desc}</div>
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {cards.map((c) => (
+        <div key={c.label} className={`rounded-xl border border-slate-200 ${c.bg} p-4`}>
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
+              {c.label}
+            </span>
+            <c.icon className={`size-4 ${c.color}`} />
+          </div>
+          <div className={`mt-1 text-2xl font-bold ${c.color}`}>{c.value}</div>
+        </div>
+      ))}
     </div>
   );
 }

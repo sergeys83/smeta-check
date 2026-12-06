@@ -3,17 +3,9 @@ fastapi==0.115.6
 uvicorn[standard]==0.34.0
 python-multipart==0.0.20
 
-# База данных (SQLite вместо PostgreSQL)
-SQLAlchemy==2.0.36
-aiosqlite==0.20.0
-alembic==1.14.0
-
 # Парсеры сметных файлов
 lxml==5.3.0
 openpyxl==3.1.5
-xlrd==2.0.1
-pdfplumber==0.11.4
-pypdf==5.1.0
 
 # Валидация по XSD
 xmlschema==3.4.2
@@ -21,15 +13,6 @@ xmlschema==3.4.2
 # Pydantic
 pydantic==2.10.4
 pydantic-settings==2.6.1
-
-# Аутентификация
-python-jose[cryptography]==3.3.0
-passlib[bcrypt]==1.7.4
-
-# Утилиты
-python-dateutil==2.9.0.post0
-loguru==0.7.3
-tenacity==9.0.0
 
 # Тесты
 pytest==8.3.4

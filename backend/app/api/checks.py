@@ -59,7 +59,7 @@ async def local_test_ui():
         <div class="card">
             <h2>Проверка пакета сметной документации</h2>
             <div class="box">
-                <div>Выберите папку с проектом целиком или выделите несколько файлов (.gge, .xml, .gsfx)</div>
+                <div>Выберите папку с проектом целиком или выделите несколько файлов (.gge, .xml, .gsfx,.zip)</div>
                 <div class="btn-group">
                     <label class="file-btn">
                         📁 Выбрать всю папку
@@ -67,7 +67,7 @@ async def local_test_ui():
                     </label>
                     <label class="file-btn secondary">
                         📄 Выбрать несколько файлов
-                        <input type="file" id="filesInput" multiple accept=".gge,.xml,.gsfx">
+                        <input type="file" id="filesInput" multiple accept=".gge,.xml,.gsfx,.zip">
                     </label>
                 </div>
                 <div id="file-list">Файлы пока не выбраны</div>
@@ -91,7 +91,7 @@ async def local_test_ui():
             let selectedFiles = [];
 
             function handleFiles(fileList) {
-                const allowed = ['.gge', '.xml', '.gsfx'];
+                const allowed = ['.gge', '.xml', '.gsfx', '.zip'];
                 selectedFiles = Array.from(fileList).filter(f =>
                     allowed.some(ext => f.name.toLowerCase().endsWith(ext))
                 );

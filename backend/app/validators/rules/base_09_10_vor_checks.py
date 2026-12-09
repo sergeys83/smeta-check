@@ -1,0 +1,350 @@
+from pathlib import Path
+from typing import List, Set
+from app.validators.engine import register_rule, AuditIssue
+
+STAGE = "Сверка с Базой"
+
+GROUP_VOR_LINKS = "Проверка наличия ссылок на файл ведомости объемов работ"
+GROUP_VOR_COMPLETENESS = "Проверка комплектности ВОР"
+
+
+@register_rule(
+    code="BASE-09-01",
+    name="Проверка наличия ссылок на файл ведомости объемов работ",
+    stage=STAGE,
+    group=GROUP_VOR_LINKS,
+)
+def base_09_01_vor_file_links_presence(package: dict, ctx: dict) -> List[AuditIssue]:
+    """
+    Проверяет наличие ссылок на файл ВОР (<QTF>/<FileNameQTF>) в позициях ЛСР,
+    а также наличие указанных файлов ВОР в составе загруженного пакета документов.
+    """
+    issues: List[AuditIssue] = []
+
+    vor_filenames: Set[str] = {
+        Path(str(v.get("filename") or "")).name.lower()
+        for v in package.get("ВОР", [])
+        if v.get("filename")
+    }
+    attached_filenames: Set[str] = {
+        Path(str(fn)).name.lower()
+        for fn in (package.get("attached_files") or [])
+        if fn
+    }
+    all_known_files = vor_filenames | attached_filenames
+
+    for lsr in package.get("ЛСР", []):
+        lsr_fn = lsr.get("filename", "")
+        lsr_num = lsr.get("full_num") or lsr.get("short_num") or lsr_fn
+        items = lsr.get("items", [])
+
+        for item in items:
+            if not item.get("is_work", True):
+                continue
+
+            pos = str(item.get("num", ""))
+            code = str(item.get("code") or "").strip()
+            vor_links = item.get("vor_links") or []
+
+            valid_links = [
+                lnk for lnk in vor_links
+                if isinstance(lnk, dict) and str(lnk.get("file") or "").strip()
+            ]
+
+            if not valid_links:
+                issues.append(
+                    AuditIssue(
+                        rule_code="BASE-09-01",
+                        stage=STAGE,
+                        group=GROUP_VOR_LINKS,
+                        filename=lsr_fn,
+                        doc_type="ЛСР",
+                        smeta_num=lsr_num,
+                        position=pos,
+                        check_name="Проверка наличия ссылок на файл ведомости объемов работ",
+                        description=(
+                            f"В позиции {pos} ({code}) ЛСР ({lsr_num}) отсутствует ссылка на файл "
+                            f"ведомости объемов работ (<QTF>/<FileNameQTF>)."
+                        ),
+                        expected="Указание имени файла ВОР и номера позиции в блоке <QTF>",
+                        actual="Ссылка на файл ВОР отсутствует",
+                        severity="Ошибка",
+                    )
+                )
+                continue
+
+            if all_known_files:
+                missing_files: List[str] = []
+                for lnk in valid_links:
+                    ref_file = str(lnk.get("file") or "").strip()
+                    ref_base = Path(ref_file).name.lower()
+                    if ref_base and ref_base not in all_known_files and ref_file not in missing_files:
+                        missing_files.append(ref_file)
+
+                if missing_files:
+                    issues.append(
+                        AuditIssue(
+                            rule_code="BASE-09-01",
+                            stage=STAGE,
+                            group=GROUP_VOR_LINKS,
+                            filename=lsr_fn,
+                            doc_type="ЛСР",
+                            smeta_num=lsr_num,
+                            position=pos,
+                            check_name="Проверка наличия ссылок на файл ведомости объемов работ",
+                            description=(
+                                f"В позиции {pos} ({code}) ЛСР ({lsr_num}) указана ссылка на файл ВОР "
+                                f"«{', '.join(missing_files)}», который отсутствует в загруженном пакете документов."
+                            ),
+                            expected=f"Наличие файла {', '.join(missing_files)} в составе пакета",
+                            actual="Указанный файл ВОР не найден в пакете",
+                            severity="Ошибка",
+                        )
+                    )
+
+    return issues
+
+
+@register_rule(
+    code="BASE-10-01",
+    name="Проверка идентификатора файла обоснования",
+    stage=STAGE,
+    group=GROUP_VOR_COMPLETENESS,
+)
+def base_10_01_vor_justification_file_id(package: dict, ctx: dict) -> List[AuditIssue]:
+    """
+    Проверяет корректность идентификаторов файлов обоснования (<Files>/<File>/<ID>)
+    и ссылок на них (<Links>/<Link>/<FileID>) в позициях ВОР.
+    """
+    issues: List[AuditIssue] = []
+
+    for vor in package.get("ВОР", []):
+        vor_fn = vor.get("filename", "")
+        vor_num = vor.get("full_num") or vor.get("short_num") or vor_fn
+
+        file_entries = vor.get("file_entries")
+        has_detailed_files = isinstance(file_entries, list)
+        valid_ids: Set[str] = set()
+
+        if has_detailed_files:
+            seen_ids: Set[str] = set()
+            for idx, fe in enumerate(file_entries, start=1):
+                f_id = str(fe.get("id") or "").strip()
+                f_name = str(fe.get("filename") or "").strip()
+
+                if not f_id:
+                    issues.append(
+                        AuditIssue(
+                            rule_code="BASE-10-01",
+                            stage=STAGE,
+                            group=GROUP_VOR_COMPLETENESS,
+                            filename=vor_fn,
+                            doc_type="ВОР",
+                            smeta_num=vor_num,
+                            position=f"Файл № {idx}",
+                            check_name="Проверка идентификатора файла обоснования",
+                            description=(
+                                f"В разделе <Files> ВОР ({vor_num}) у файла «{f_name or f'№ {idx}'}» "
+                                f"не заполнен идентификатор (<ID>)."
+                            ),
+                            expected="Уникальный непустой идентификатор файла <ID>",
+                            actual="Идентификатор <ID> отсутствует",
+                            severity="Ошибка",
+                        )
+                    )
+                    continue
+
+                if f_id in seen_ids:
+                    issues.append(
+                        AuditIssue(
+                            rule_code="BASE-10-01",
+                            stage=STAGE,
+                            group=GROUP_VOR_COMPLETENESS,
+                            filename=vor_fn,
+                            doc_type="ВОР",
+                            smeta_num=vor_num,
+                            position=f"Файл ID={f_id}",
+                            check_name="Проверка идентификатора файла обоснования",
+                            description=(
+                                f"В разделе <Files> ВОР ({vor_num}) обнаружен дублирующийся "
+                                f"идентификатор файла обоснования <ID> = «{f_id}»."
+                            ),
+                            expected="Уникальные идентификаторы файлов обоснования",
+                            actual=f"Дубликат ID={f_id}",
+                            severity="Ошибка",
+                        )
+                    )
+                seen_ids.add(f_id)
+                valid_ids.add(f_id)
+
+        for item in vor.get("items", []):
+            if item.get("is_sub_resource"):
+                continue
+
+            pos = str(item.get("num", ""))
+            name = str(item.get("name") or "").strip()
+            raw_links = item.get("raw_links")
+            linked_files = item.get("linked_files") or []
+
+            if isinstance(raw_links, list):
+                for lnk in raw_links:
+                    f_id = str(lnk.get("file_id") or "").strip()
+                    f_name = str(lnk.get("file") or "").strip()
+                    if not f_id:
+                        issues.append(
+                            AuditIssue(
+                                rule_code="BASE-10-01",
+                                stage=STAGE,
+                                group=GROUP_VOR_COMPLETENESS,
+                                filename=vor_fn,
+                                doc_type="ВОР",
+                                smeta_num=vor_num,
+                                position=pos,
+                                check_name="Проверка идентификатора файла обоснования",
+                                description=(
+                                    f"В позиции {pos} («{name[:70]}») ВОР ({vor_num}) ссылка на обоснование "
+                                    f"не содержит идентификатор файла (<FileID>)."
+                                ),
+                                expected="Заполненный идентификатор <FileID>",
+                                actual="FileID отсутствует",
+                                severity="Ошибка",
+                            )
+                        )
+                    elif (has_detailed_files and f_id not in valid_ids) or (not has_detailed_files and not f_name):
+                        issues.append(
+                            AuditIssue(
+                                rule_code="BASE-10-01",
+                                stage=STAGE,
+                                group=GROUP_VOR_COMPLETENESS,
+                                filename=vor_fn,
+                                doc_type="ВОР",
+                                smeta_num=vor_num,
+                                position=pos,
+                                check_name="Проверка идентификатора файла обоснования",
+                                description=(
+                                    f"В позиции {pos} («{name[:70]}») ВОР ({vor_num}) указан несуществующий "
+                                    f"идентификатор файла обоснования <FileID> = «{f_id}» (отсутствует в <Files>)."
+                                ),
+                                expected="Идентификатор файла из раздела <Files>",
+                                actual=f"FileID = {f_id} не найден в <Files>",
+                                severity="Ошибка",
+                            )
+                        )
+            elif not linked_files:
+                issues.append(
+                    AuditIssue(
+                        rule_code="BASE-10-01",
+                        stage=STAGE,
+                        group=GROUP_VOR_COMPLETENESS,
+                        filename=vor_fn,
+                        doc_type="ВОР",
+                        smeta_num=vor_num,
+                        position=pos,
+                        check_name="Проверка идентификатора файла обоснования",
+                        description=(
+                            f"В позиции {pos} («{name[:70]}») ВОР ({vor_num}) отсутствуют корректные "
+                            f"ссылки на файлы обоснования объемов работ (<Links>/<Link>/<FileID>)."
+                        ),
+                        expected="Ссылка с корректным идентификатором файла обоснования",
+                        actual="Ссылки на файлы обоснования отсутствуют",
+                        severity="Ошибка",
+                    )
+                )
+
+    return issues
+
+
+@register_rule(
+    code="BASE-10-02",
+    name="Проверка нумерации позиций ВОР",
+    stage=STAGE,
+    group=GROUP_VOR_COMPLETENESS,
+)
+def base_10_02_vor_items_numbering(package: dict, ctx: dict) -> List[AuditIssue]:
+    """Проверяет наличие, уникальность и сквозную последовательность нумерации позиций ВОР."""
+    issues: List[AuditIssue] = []
+
+    for vor in package.get("ВОР", []):
+        vor_fn = vor.get("filename", "")
+        vor_num = vor.get("full_num") or vor.get("short_num") or vor_fn
+        items = vor.get("items", [])
+        if not items:
+            continue
+
+        expected_work_num = 1
+        seen_work_nums: Set[str] = set()
+
+        for row_idx, item in enumerate(items, start=1):
+            is_sub = bool(item.get("is_sub_resource"))
+            raw_num = str(item.get("num") or "").strip()
+
+            if not raw_num:
+                issues.append(
+                    AuditIssue(
+                        rule_code="BASE-10-02",
+                        stage=STAGE,
+                        group=GROUP_VOR_COMPLETENESS,
+                        filename=vor_fn,
+                        doc_type="ВОР",
+                        smeta_num=vor_num,
+                        position=f"Строка {row_idx}",
+                        check_name="Проверка нумерации позиций ВОР",
+                        description=f"В ВОР ({vor_num}) у позиции в строке {row_idx} не заполнен номер (<Num>).",
+                        expected=str(expected_work_num) if not is_sub else "Номер ресурса",
+                        actual="Пусто",
+                        severity="Ошибка",
+                    )
+                )
+                if not is_sub:
+                    expected_work_num += 1
+                continue
+
+            if is_sub:
+                continue
+
+            if raw_num in seen_work_nums:
+                issues.append(
+                    AuditIssue(
+                        rule_code="BASE-10-02",
+                        stage=STAGE,
+                        group=GROUP_VOR_COMPLETENESS,
+                        filename=vor_fn,
+                        doc_type="ВОР",
+                        smeta_num=vor_num,
+                        position=raw_num,
+                        check_name="Проверка нумерации позиций ВОР",
+                        description=f"В ВОР ({vor_num}) обнаружен дублирующийся номер позиции «{raw_num}».",
+                        expected="Уникальная сквозная нумерация позиций ВОР",
+                        actual=f"Дубликат номера {raw_num}",
+                        severity="Ошибка",
+                    )
+                )
+            seen_work_nums.add(raw_num)
+
+            if raw_num.isdigit():
+                num_int = int(raw_num)
+                if num_int != expected_work_num:
+                    issues.append(
+                        AuditIssue(
+                            rule_code="BASE-10-02",
+                            stage=STAGE,
+                            group=GROUP_VOR_COMPLETENESS,
+                            filename=vor_fn,
+                            doc_type="ВОР",
+                            smeta_num=vor_num,
+                            position=raw_num,
+                            check_name="Проверка нумерации позиций ВОР",
+                            description=(
+                                f"В ВОР ({vor_num}) нарушена сквозная нумерация позиций: "
+                                f"ожидался номер {expected_work_num}, указан {num_int}."
+                            ),
+                            expected=str(expected_work_num),
+                            actual=str(num_int),
+                            severity="Замечание",
+                        )
+                    )
+                expected_work_num = num_int + 1
+            else:
+                expected_work_num += 1
+
+    return issues

@@ -1,4 +1,5 @@
 import io
+import zipfile
 from copy import copy
 from pathlib import Path
 from typing import Callable, List, Dict, Optional
@@ -9,14 +10,16 @@ from app.core.config import settings
 
 PROTOCOL_TEMPLATE = Path("templates/protocol.xlsx")
 
-XSD_SCHEMA_PATHS = {
-    ("ЛС", "БИМ"): "lsr_bim/LocalEstimateBaseIndexMethod-3_01.xsd",
-    ("ЛС", "РИМ"): "lsr_rim/LocalEstimateResourceIndexMethod-3_01.xsd",
-    ("ОСР", ""): "osr/ObjectEstimate-3_01.xsd",
-    ("ССР", ""): "ssr/SummaryEstimate-3_01.xsd",
-    ("КА", ""): "kac/MarketAnalysis-4_02.xsd",
-    ("Ведомость объемов работ", ""): "vor/QuantityTakeoff-3_01.xsd",
-    ("Пояснительная записка", ""): "pz/ExplanatoryNoteEstimate-4_01.xsd",
+ACTIVE_XSD_SCHEMAS = {
+    ("ЛС", "БИМ"): ("lsr_bim/LocalEstimateBaseIndexMethod-3_01.xsd", "3.01"),
+    ("ЛС", "РИМ"): ("lsr_rim/LocalEstimateResourceIndexMethod-3_01.xsd", "3.01"),
+    ("ОСР", ""): ("osr/ObjectEstimate-3_01.xsd", "3.01"),
+    ("ССР", ""): ("ssr/SummaryEstimate-3_01.xsd", "3.01"),
+    ("КА", ""): ("kac/MarketAnalysis-4_02.xsd", "4.02"),
+    ("ВОР", ""): ("vor/QuantityTakeoff-3_01.xsd", "3.01"),
+    ("Ведомость объемов работ", ""): ("vor/QuantityTakeoff-3_01.xsd", "3.01"),
+    ("ПЗ", ""): ("pz/ExplanatoryNoteEstimate-4_01.xsd", "4.01"),
+    ("Пояснительная записка", ""): ("pz/ExplanatoryNoteEstimate-4_01.xsd", "4.01"),
 }
 
 _xsd_cache: Dict[tuple, xmlschema.XMLSchema11] = {}
@@ -63,15 +66,15 @@ def get_available_rules() -> List[dict]:
         for r in RULES_CATALOG.values()
     ]
 
-def _get_xsd_validator(meta_type: str, method: str = "") -> Optional[xmlschema.XMLSchema11]:
-    key = (meta_type, method if meta_type == "ЛС" else "")
+def _get_xsd_validator(key: tuple) -> Optional[xmlschema.XMLSchema11]:
     if key in _xsd_cache:
         return _xsd_cache[key]
 
-    rel_path = XSD_SCHEMA_PATHS.get(key)
-    if not rel_path:
+    entry = ACTIVE_XSD_SCHEMAS.get(key)
+    if not entry:
         return None
 
+    rel_path, _ = entry
     full_path = Path(settings.XSD_SCHEMAS_PATH) / rel_path
     if not full_path.exists():
         return None
@@ -80,17 +83,51 @@ def _get_xsd_validator(meta_type: str, method: str = "") -> Optional[xmlschema.X
     _xsd_cache[key] = schema
     return schema
 
-def validate_package_xsd(raw_files: list[tuple[str, bytes]]) -> List[AuditIssue]:
-    """Обязательная базовая проверка: соответствие каждого XML/GGE файла XSD-схеме Минстроя."""
-    issues: List[AuditIssue] = []
-    type_map = {"ЛС": "ЛСР", "ОСР": "ОСР", "ССР": "ССРСС", "КА": "КА", "Ведомость объемов работ": "ВОР"}
-
+def _unpack_xml_files(raw_files: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]:
+    """Извлекает все .gge и .xml из загруженных файлов, включая архивы .zip и .gsfx."""
+    unpacked: list[tuple[str, bytes]] = []
     for filename, raw in raw_files:
-        if not filename.lower().endswith((".gge", ".xml")):
-            continue
+        ext = Path(filename).suffix.lower()
+        if ext in (".gge", ".xml"):
+            unpacked.append((filename, raw))
+        elif ext in (".zip", ".gsfx"):
+            try:
+                with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        inner_name = info.filename
+                        if not (info.flag_bits & 0x800):
+                            try:
+                                inner_name = inner_name.encode("cp437").decode("cp866")
+                            except Exception:
+                                pass
+                        base = Path(inner_name).name
+                        if base.lower().endswith((".gge", ".xml")):
+                            unpacked.append((base, zf.read(info.filename)))
+            except zipfile.BadZipFile:
+                unpacked.append((filename, raw))
+    return unpacked
 
+def validate_package_xsd(raw_files: list[tuple[str, bytes]]) -> List[AuditIssue]:
+    """Проверка соответствия только последним актуальным XSD-схемам Минстроя."""
+    issues: List[AuditIssue] = []
+    type_map = {
+        "ЛС": "ЛСР",
+        "ОСР": "ОСР",
+        "ССР": "ССРСС",
+        "КА": "КА",
+        "ВОР": "ВОР",
+        "Ведомость объемов работ": "ВОР",
+        "ПЗ": "ПЗ СД",
+        "Пояснительная записка": "ПЗ СД",
+    }
+
+    for filename, raw in _unpack_xml_files(raw_files):
         try:
             root = etree.fromstring(raw)
+
+
         except etree.XMLSyntaxError as e:
             issues.append(AuditIssue(
                 rule_code="XSD-000",
@@ -103,12 +140,68 @@ def validate_package_xsd(raw_files: list[tuple[str, bytes]]) -> List[AuditIssue]
                 severity="Ошибка",
             ))
             continue
+        
+        if etree.QName(root).localname == "Document" and root.get("Generator") == "GrandSmeta":
+            issues.append(AuditIssue(
+                rule_code="XSD-GSFX",
+                stage="Форматно-логический контроль (XSD)",
+                group="Формат загруженных файлов",
+                filename=filename,
+                doc_type="КА",
+                smeta_num=Path(filename).stem,
+                check_name="Проверка формата файла ГРАНД-Сметы (.gsfx)",
+                description="Документ загружен во внутреннем формате ГРАНД-Сметы (.gsfx). Проверка по XSD-схеме Минстроя пропущена, выполнены логические проверки.",
+                severity="Уведомление",
+            ))
+            continue
+
 
         meta_type = "".join(root.xpath(".//*[local-name()='Meta']/*[local-name()='File']/*[local-name()='Type']/text()")).strip()
+        file_ver = "".join(root.xpath(".//*[local-name()='Meta']/*[local-name()='File']/*[local-name()='Version']/text()")).strip()
         method = ("БИМ" if root.xpath(".//*[local-name()='IndexType']") else "РИМ") if meta_type == "ЛС" else ""
         doc_type = type_map.get(meta_type, "")
 
-        schema = _get_xsd_validator(meta_type, method)
+        key = (meta_type, method if meta_type == "ЛС" else "")
+        schema_entry = ACTIVE_XSD_SCHEMAS.get(key)
+        if not schema_entry:
+            issues.append(AuditIssue(
+                rule_code="XSD-001",
+                stage="Форматно-логический контроль (XSD)",
+                group="Проверка соответствия XSD-схеме Минстроя",
+                filename=filename,
+                doc_type=doc_type,
+                smeta_num=Path(filename).stem,
+                check_name="Проверка соответствия XSD-схеме Минстроя",
+                description=f"Не поддерживаемый тип документа '{meta_type or 'неизвестен'}' ({method}).",
+                severity="Ошибка",
+            ))
+            continue
+
+        rel_path, expected_ver = schema_entry
+        expected_xsd_name = Path(rel_path).name
+
+        # Жесткая проверка: принимаем только актуальную версию XSD-схемы
+        if file_ver != expected_ver:
+            issues.append(AuditIssue(
+                rule_code="XSD-VER",
+                stage="Форматно-логический контроль (XSD)",
+                group="Проверка актуальности версии XSD-схемы",
+                filename=filename,
+                doc_type=doc_type,
+                smeta_num=Path(filename).stem,
+                position="Meta/File/Version",
+                check_name="Проверка актуальности версии XSD-схемы Минстроя",
+                description=(
+                    f"Файл сформирован по устаревшей или неподдерживаемой версии XSD-схемы ({file_ver or 'не указана'}). "
+                    f"Принимаются только документы, соответствующие актуальной схеме {expected_xsd_name} (версия {expected_ver})."
+                ),
+                expected=f"Версия {expected_ver} ({expected_xsd_name})",
+                actual=f"Версия {file_ver or 'не указана'}",
+                severity="Ошибка",
+            ))
+            continue
+
+        schema = _get_xsd_validator(key)
         if not schema:
             issues.append(AuditIssue(
                 rule_code="XSD-001",
@@ -118,7 +211,7 @@ def validate_package_xsd(raw_files: list[tuple[str, bytes]]) -> List[AuditIssue]
                 doc_type=doc_type,
                 smeta_num=Path(filename).stem,
                 check_name="Проверка соответствия XSD-схеме Минстроя",
-                description=f"Не найдена XSD-схема для типа документа '{meta_type or 'неизвестен'}' ({method}).",
+                description=f"На сервере отсутствует файл актуальной XSD-схемы: {rel_path}.",
                 severity="Ошибка",
             ))
             continue
@@ -133,7 +226,7 @@ def validate_package_xsd(raw_files: list[tuple[str, bytes]]) -> List[AuditIssue]
                 smeta_num=Path(filename).stem,
                 position=err.path or "",
                 check_name="Проверка соответствия XSD-схеме Минстроя",
-                description=f"Нарушение XSD-схемы: {err.reason}. {err.message[:250]}",
+                description=f"Нарушение XSD-схемы ({expected_xsd_name}): {err.reason}. {err.message[:250]}",
                 severity="Ошибка",
             ))
 

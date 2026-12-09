@@ -28,6 +28,21 @@ def _flt(val: str | None) -> float:
         return 0.0
 
 
+def _find_first(node: etree._Element | None, xpath: str) -> etree._Element | None:
+    """Аналог Element.find, но через xpath — поддерживает предикат [local-name()='X'].
+
+    Element.find использует ограниченный ElementPath, который не принимает
+    предикаты вида [local-name()='Tag']; единственный надёжный способ —
+    полный xpath через Element.xpath().
+    """
+    if node is None:
+        return None
+    res = node.xpath(xpath)
+    if not res or not isinstance(res[0], etree._Element):
+        return None
+    return res[0]
+
+
 def _short_num(raw_num: str, filename: str) -> str:
     """Извлекает короткий номер сметы вида 01-02-01 или 01-02."""
     for src in (raw_num, filename):
@@ -386,15 +401,15 @@ def _parse_lsr_item(
     indices_list, indices_map = _extract_item_indices(item)
     single_index = indices_map.get("single", 0.0) or _flt(_txt(item, "./*[local-name()='Index']"))
 
-    base_node = item.find("./*[local-name()='Totals']/*[local-name()='Base']")
-    cur_node = item.find("./*[local-name()='Totals']/*[local-name()='Current']")
+    base_node = _find_first(item, "./*[local-name()='Totals']/*[local-name()='Base']")
+    cur_node = _find_first(item, "./*[local-name()='Totals']/*[local-name()='Current']")
 
     if cost is not None:
         prefix = _txt(cost, "./*[local-name()='Prefix']")
         code = _txt(cost, "./*[local-name()='Code']")
 
-        ovh_node = item.find(".//*[local-name()='Overheads']") or item.find(".//*[local-name()='Overhead']")
-        prf_node = item.find(".//*[local-name()='Profits']") or item.find(".//*[local-name()='Profit']")
+        ovh_node = _find_first(item, ".//*[local-name()='Overheads']") or _find_first(item, ".//*[local-name()='Overhead']")
+        prf_node = _find_first(item, ".//*[local-name()='Profits']") or _find_first(item, ".//*[local-name()='Profit']")
 
         nr_info = None
         if ovh_node is not None:
@@ -473,7 +488,7 @@ def _parse_lsr_item(
     res_node = None
     res_tag = ""
     for t in ("Material", "Equipment", "Machine", "Transport", "Other"):
-        found = item.find(f"./*[local-name()='{t}']")
+        found = _find_first(item, f"./*[local-name()='{t}']")
         if found is not None:
             res_node = found
             res_tag = t
@@ -515,7 +530,7 @@ def _parse_lsr_item(
     gosr_code = _txt(res_node, "./*[local-name()='GroupCode']") or _txt(res_node, "./*[local-name()='GOSRCode']")
     gosr_index = _flt(_txt(res_node, "./*[local-name()='GOSRIndex']")) or res_single_idx
 
-    mach_node = res_node.find("./*[local-name()='Machinist']")
+    mach_node = _find_first(res_node, "./*[local-name()='Machinist']")
     machinist_info = None
     if mach_node is not None:
         m_pref = _txt(mach_node, "./*[local-name()='Prefix']")

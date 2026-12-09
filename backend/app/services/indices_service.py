@@ -172,7 +172,8 @@ def index_split_xml(xml_path: Path, force: bool = False) -> int:
         tr_batch = []
 
         def _val(node: etree._Element, tag: str) -> str:
-            sub = node.find(f"./*[local-name()='{tag}']")
+            res = node.xpath(f"./*[local-name()='{tag}']")
+            sub = res[0] if res and isinstance(res[0], etree._Element) else None
             return (sub.text or "").strip() if sub is not None and sub.text else ""
 
         for r_node in root.xpath(".//*[local-name()='Resource' or local-name()='Material' or local-name()='Machine']"):
@@ -282,7 +283,8 @@ def index_bim_file(file_path: Path, force: bool = False) -> int:
             source_id = cur.lastrowid
             for item_node in root.xpath(".//*[local-name()='IndexItem' or local-name()='ObjectIndex' or local-name()='Row']"):
                 def _v(tag: str) -> str:
-                    sub = item_node.find(f"./*[local-name()='{tag}']")
+                    res = item_node.xpath(f"./*[local-name()='{tag}']")
+                    sub = res[0] if res and isinstance(res[0], etree._Element) else None
                     return (sub.text or "").strip() if sub is not None and sub.text else ""
                 reg = _norm_region(_v("RegionCode") or def_reg)
                 per = _v("Period") or def_per

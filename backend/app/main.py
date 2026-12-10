@@ -9,7 +9,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
-from app.api import checks, dictionaries
+from app.api import checks, dictionaries, projects
 
 app = FastAPI(
     title="СметаЭксперт API",
@@ -27,6 +27,7 @@ app.add_middleware(
 
 app.include_router(checks.router, prefix="/api/checks", tags=["checks"])
 app.include_router(dictionaries.router, prefix="/api/dictionaries", tags=["dictionaries"])
+app.include_router(projects.router, prefix="/api/projects", tags=["projects"])
 
 @app.get("/health", tags=["system"])
 async def health():

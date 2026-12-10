@@ -1,229 +1,287 @@
+/**
+ * Главная страница — хаб проектов.
+ * По центру: кнопка «Создать проект» (открывает окно реквизитов)
+ * и таблица существующих проектов с кнопками «Выбрать» и «Удалить».
+ */
 "use client";
 
-import { useEffect, useState } from "react";
-import { CircleAlert, TriangleAlert, Info, Loader2, Download, PlayCircle } from "lucide-react";
-import { api, type AuditRule, type AuditResponse } from "@/lib/api";
-import { AuditDropzone } from "@/components/AuditDropzone";
-import { RulesSelector } from "@/components/RulesSelector";
-import { ProtocolTable } from "@/components/ProtocolTable";
-import { DocumentsList } from "@/components/DocumentsList";
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Building2, FolderPlus, Library, Loader2, Trash2 } from "lucide-react";
+import { api, type Project, type ProjectCreate } from "@/lib/api";
+
+const EMPTY_FORM: ProjectCreate = {
+  name: "",
+  code: "",
+  obj_date: "",
+  price_zone: "",
+  address: "",
+};
 
 export default function Home() {
-  const [files, setFiles] = useState<File[]>([]);
-  const [rules, setRules] = useState<AuditRule[]>([]);
-  const [selectedRules, setSelectedRules] = useState<string[]>([]);
-  const [isReexamine, setIsReexamine] = useState(false);
-  const [loadingRules, setLoadingRules] = useState(true);
+  const router = useRouter();
+  const queryClient = useQueryClient();
 
-  const [running, setRunning] = useState(false);
-  const [downloading, setDownloading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<AuditResponse | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [form, setForm] = useState<ProjectCreate>(EMPTY_FORM);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let alive = true;
-    setLoadingRules(true);
-    api
-      .listRules()
-      .then((data) => {
-        if (!alive) return;
-        setRules(data.rules);
-        setSelectedRules(data.rules.map((r) => r.code));
-      })
-      .catch((e: Error) => alive && setError(`Не удалось загрузить список правил: ${e.message}`))
-      .finally(() => alive && setLoadingRules(false));
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const projectsQuery = useQuery({
+    queryKey: ["projects"],
+    queryFn: api.listProjects,
+  });
 
-  const canRun = files.length > 0 && !running;
+  const createMutation = useMutation({
+    mutationFn: (data: ProjectCreate) => api.createProject(data),
+    onSuccess: (project) => {
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      setModalOpen(false);
+      setForm(EMPTY_FORM);
+      router.push(`/project/${project.id}`);
+    },
+    onError: (e: Error) => setActionError(e.message),
+  });
 
-  const runAudit = async () => {
-    if (!canRun) return;
-    setError(null);
-    setResult(null);
-    setRunning(true);
-    try {
-      const res = await api.runAudit(files, selectedRules, isReexamine);
-      setResult(res);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Неизвестная ошибка при проверке");
-    } finally {
-      setRunning(false);
-    }
-  };
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => api.deleteProject(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["projects"] }),
+    onError: (e: Error) => setActionError(e.message),
+  });
 
-  const downloadExcel = async () => {
-    if (files.length === 0) return;
-    setDownloading(true);
-    setError(null);
-    try {
-      await api.downloadExcel(files, selectedRules, isReexamine);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Не удалось выгрузить Excel");
-    } finally {
-      setDownloading(false);
-    }
+  const projects = projectsQuery.data?.projects ?? [];
+
+  const setField = (key: keyof ProjectCreate, value: string) =>
+    setForm((f) => ({ ...f, [key]: value }));
+
+  const submitCreate = () => {
+    setActionError(null);
+    createMutation.mutate(form);
   };
 
   return (
     <main className="min-h-screen bg-slate-50">
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto max-w-6xl px-6 py-5">
-          <h1 className="text-2xl font-bold text-slate-900">СметаЭксперт</h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Пакетная проверка сметной документации (.gge / .gsfx / .xml) по XSD-схемам Минстроя и
-            перекрёстным правилам
-          </p>
+        <div className="mx-auto max-w-5xl px-6 py-5 flex items-start justify-between">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900">СметаЭксперт</h1>
+            <p className="mt-1 text-sm text-slate-600">
+              Пакетная проверка сметной документации (.gge / .gsfx / .xml) по XSD-схемам Минстроя и
+              перекрёстным правилам
+            </p>
+          </div>
+          <Link
+            href="/reference"
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-600 hover:bg-slate-50"
+            title="Справочники: ФСНБ, индексы, ценовые зоны"
+          >
+            <Library className="size-4" /> Справочники
+          </Link>
         </div>
       </header>
 
-      <div className="mx-auto max-w-6xl px-6 py-8 space-y-6">
-        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">
-            1. Загрузка пакета документов
-          </h2>
-          <AuditDropzone files={files} onFilesChange={setFiles} />
+      <div className="mx-auto max-w-5xl px-6 py-10">
+        {/* Создание проекта */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm text-center">
+          <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-full bg-emerald-50">
+            <FolderPlus className="size-7 text-emerald-600" />
+          </div>
+          <h2 className="text-lg font-semibold text-slate-900">Создать проект</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Нажмите кнопку, задайте реквизиты стройки (все необязательные) — и загрузите
+            файлы группой или целой папкой
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setActionError(null);
+              setForm(EMPTY_FORM);
+              setModalOpen(true);
+            }}
+            className="mt-5 inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700"
+          >
+            <FolderPlus className="size-4" /> Создать проект
+          </button>
         </section>
 
-        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">
-            2. Настройки проверки
-          </h2>
-
-          <label className="mb-3 flex items-start gap-2 text-sm text-slate-700">
-            <input
-              type="checkbox"
-              checked={isReexamine}
-              onChange={(e) => setIsReexamine(e.target.checked)}
-              className="mt-0.5 size-4 rounded border-slate-300"
-            />
-            <span>
-              <span className="font-medium">Повторная экспертиза</span> — не требовать обязательных
-              ссылок на ВОР
-            </span>
-          </label>
-
-          <div className="text-sm font-medium text-slate-700 mb-2">
-            Правила проверки{" "}
-            <span className="text-slate-400">
-              (XSD-схема Минстроя проверяется всегда)
-            </span>
-            :
+        {actionError && (
+          <div className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+            {actionError}
           </div>
+        )}
 
-          {loadingRules ? (
-            <div className="flex items-center gap-2 text-sm text-slate-500">
-              <Loader2 className="size-4 animate-spin" /> Загрузка списка правил…
+        {/* Список существующих проектов */}
+        <section className="mt-8">
+          <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-500">
+            <Building2 className="size-4" /> Существующие проекты
+          </h3>
+
+          {projectsQuery.isLoading ? (
+            <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
+              <Loader2 className="size-4 animate-spin" /> Загрузка списка проектов…
+            </div>
+          ) : projects.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 bg-white/60 p-8 text-center text-sm text-slate-500">
+              Проектов пока нет. Создайте первый проект по кнопке выше.
             </div>
           ) : (
-            <RulesSelector
-              rules={rules}
-              selected={selectedRules}
-              onChange={setSelectedRules}
-            />
+            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th className="px-3 py-3 text-left w-12">№ п/п</th>
+                    <th className="px-3 py-3 text-left w-40">Шифр</th>
+                    <th className="px-3 py-3 text-left">Название</th>
+                    <th className="px-3 py-3 text-right w-48">Действия</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {projects.map((p: Project, i) => (
+                    <tr key={p.id} className="hover:bg-slate-50/60">
+                      <td className="px-3 py-3 text-slate-500">{i + 1}</td>
+                      <td className="px-3 py-3 font-mono text-slate-700">{p.code || "—"}</td>
+                      <td className="px-3 py-3 font-medium text-slate-900">{p.name}</td>
+                      <td className="px-3 py-3">
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (confirm(`Удалить проект «${p.name}» вместе с файлами?`)) {
+                                setActionError(null);
+                                deleteMutation.mutate(p.id);
+                              }
+                            }}
+                            disabled={deleteMutation.isPending}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                            title="Удалить проект"
+                          >
+                            <Trash2 className="size-4" /> Удалить
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => router.push(`/project/${p.id}`)}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700"
+                          >
+                            Выбрать
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </section>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            disabled={!canRun}
-            onClick={runAudit}
-            className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300"
-          >
-            {running ? (
-              <>
-                <Loader2 className="size-4 animate-spin" /> Идёт проверка…
-              </>
-            ) : (
-              <>
-                <PlayCircle className="size-4" /> Запустить проверку
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
-            disabled={files.length === 0 || downloading}
-            onClick={downloadExcel}
-            className="inline-flex items-center gap-2 rounded-lg bg-slate-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300"
-            title="Запускает проверку и сразу скачивает Protocol_Audit.xlsx по шаблону из templates/"
-          >
-            {downloading ? (
-              <>
-                <Loader2 className="size-4 animate-spin" /> Формирование Excel…
-              </>
-            ) : (
-              <>
-                <Download className="size-4" /> Скачать Excel-протокол
-              </>
-            )}
-          </button>
-
-          {files.length > 0 && (
-            <span className="text-xs text-slate-500">
-              Файлов: {files.length}
-              {selectedRules.length > 0 && ` · правил: ${selectedRules.length}`}
-            </span>
-          )}
-        </div>
-
-        {error && (
-          <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
-            {error}
-          </div>
-        )}
-
-        {result && (
-          <section className="space-y-5">
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
-              3. Результаты проверки
-            </h2>
-
-            <SummaryRow summary={result.summary} />
-
-            <div>
-              <h3 className="mb-2 text-sm font-semibold text-slate-700">
-                Документы пакета ({result.documents.length})
-              </h3>
-              <DocumentsList documents={result.documents} />
-            </div>
-
-            <div>
-              <h3 className="mb-2 text-sm font-semibold text-slate-700">
-                Протокол проверок ({result.protocol_all.length})
-              </h3>
-              <ProtocolTable issues={result.protocol_all} />
-            </div>
-          </section>
-        )}
       </div>
+
+      {/* Диалог создания проекта */}
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl">
+            <h2 className="text-lg font-semibold text-slate-900">Новый проект</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Реквизиты необязательны — их можно заполнить позже
+            </p>
+
+            <form
+              className="mt-4 space-y-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitCreate();
+              }}
+            >
+              <Field label="Название объекта">
+                <input
+                  type="text"
+                  value={form.name}
+                  onChange={(e) => setField("name", e.target.value)}
+                  placeholder="например, Жилой дом по ул. Ленина"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                />
+              </Field>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field label="Шифр">
+                  <input
+                    type="text"
+                    value={form.code}
+                    onChange={(e) => setField("code", e.target.value)}
+                    placeholder="например, 38.2023_003-СМ2"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                  />
+                </Field>
+                <Field label="Дата">
+                  <input
+                    type="date"
+                    value={form.obj_date}
+                    onChange={(e) => setField("obj_date", e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                  />
+                </Field>
+              </div>
+              <Field label="Ценовая зона">
+                <input
+                  type="text"
+                  value={form.price_zone}
+                  onChange={(e) => setField("price_zone", e.target.value)}
+                  placeholder="например, Иркутская область, зона 2"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                />
+              </Field>
+              <Field label="Адрес">
+                <input
+                  type="text"
+                  value={form.address}
+                  onChange={(e) => setField("address", e.target.value)}
+                  placeholder="адрес объекта строительства"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                />
+              </Field>
+
+              {createMutation.isError && (
+                <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">
+                  {createMutation.error.message}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm text-slate-600 hover:bg-slate-50"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  disabled={createMutation.isPending}
+                  className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:bg-slate-300"
+                >
+                  {createMutation.isPending ? (
+                    <>
+                      <Loader2 className="size-4 animate-spin" /> Создаём…
+                    </>
+                  ) : (
+                    "Применить"
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
 
-function SummaryRow({ summary }: { summary: AuditResponse["summary"] }) {
-  const cards = [
-    { label: "Всего", value: summary.total, icon: Info, color: "text-slate-700", bg: "bg-slate-100" },
-    { label: "Ошибки", value: summary.errors, icon: CircleAlert, color: "text-rose-700", bg: "bg-rose-100" },
-    { label: "Замечания", value: summary.remarks, icon: TriangleAlert, color: "text-amber-700", bg: "bg-amber-100" },
-    { label: "Уведомления", value: summary.notices, icon: Info, color: "text-sky-700", bg: "bg-sky-100" },
-  ];
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-      {cards.map((c) => (
-        <div key={c.label} className={`rounded-xl border border-slate-200 ${c.bg} p-4`}>
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-              {c.label}
-            </span>
-            <c.icon className={`size-4 ${c.color}`} />
-          </div>
-          <div className={`mt-1 text-2xl font-bold ${c.color}`}>{c.value}</div>
-        </div>
-      ))}
-    </div>
+    <label className="block">
+      <span className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500">
+        {label}
+      </span>
+      {children}
+    </label>
   );
 }

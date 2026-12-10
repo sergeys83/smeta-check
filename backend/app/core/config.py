@@ -15,5 +15,9 @@ class Settings(BaseSettings):
     LOCAL_STORAGE_PATH: Path = ROOT_DIR / "backend" / "uploads"
     DATABASE_URL: str = f"sqlite+aiosqlite:///{(ROOT_DIR / 'backend' / 'smeta.db').as_posix()}"
 
+    # Отдельная база проектов (SQLite, stdlib sqlite3 в app/api/projects.py).
+    # Отдельная настройка, чтобы не зависеть от DATABASE_URL окружения.
+    PROJECTS_DB_PATH: Path = ROOT_DIR / "backend" / "projects.db"
+
 
 settings = Settings()

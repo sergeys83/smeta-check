@@ -98,10 +98,7 @@ export function AuditDropzone({
           ref={folderInputRef}
           type="file"
           multiple
-          // @ts-expect-error — нестандартные атрибуты для выбора папки
           webkitdirectory=""
-          // @ts-expect-error
-          directory=""
           className="hidden"
           onChange={(e) => {
             if (e.target.files) accept(e.target.files);

@@ -2,6 +2,9 @@ import type { NextConfig } from "next";
 
 const config: NextConfig = {
   allowedDevOrigins: ["127.0.0.1", "localhost"],
+  experimental: {
+    proxyClientMaxBodySize: "500mb",
+  },
   // Проксирование API-запросов к FastAPI-бэкенду
   async rewrites() {
     return [
@@ -14,3 +17,4 @@ const config: NextConfig = {
 };
 
 export default config;
+

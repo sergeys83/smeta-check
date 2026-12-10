@@ -1,5 +1,6 @@
 import sqlite3
-from fastapi import APIRouter, HTTPException, Query
+from pathlib import Path
+from fastapi import APIRouter, HTTPException, Query, UploadFile, File, Form
 from app.services.fsnb_service import (
     DB_2020_PATH,
     DB_PATH,
@@ -12,6 +13,10 @@ from app.services.fsnb_service import (
     index_supplement,
     init_fsnb2020_db,
     init_fsnb_db,
+    list_chapters,
+    list_norms_by_chapter,
+    list_prefixes,
+    save_uploaded_fsnb_xml,
 )
 from app.services.indices_service import (
     DB_INDICES_PATH,
@@ -121,6 +126,105 @@ def lookup_fsnb_code(
     if res:
         return {"found": True, "type": res.get("prefix") or "ФСБЦ", "item": res}
     return {"found": False, "code": code, "base_year": base_year}
+
+
+# ---------------- Интерактивный просмотр ФСНБ-2022 (по содержанию) ----------------
+
+@router.get("/fsnb/2022/supplements/{supplement}/prefixes", summary="Список префиксов (ГЭСН, ГЭСНм, ...) дополнения")
+def api_list_prefixes(supplement: str):
+    init_fsnb_db()
+    return {"supplement": supplement, "prefixes": list_prefixes(supplement)}
+
+
+@router.get("/fsnb/2022/supplements/{supplement}/chapters", summary="Список разделов по содержанию для дополнения")
+def api_list_chapters(
+    supplement: str,
+    prefix: str = Query("", description="Фильтр по префиксу: ГЭСН, ГЭСНм, ГЭСНп, ГЭСНр…"),
+):
+    init_fsnb_db()
+    return {"supplement": supplement, "code_prefix": prefix, "chapters": list_chapters(supplement, prefix)}
+
+
+@router.get("/fsnb/2022/supplements/{supplement}/norms", summary="Список норм в разделе (или всех норм дополнения)")
+def api_list_norms(
+    supplement: str,
+    chapter: str = Query("", description="Путь по содержанию (chapter_path) — точное совпадение"),
+    chapter_prefix: str = Query("", description="Префикс пути: LIKE 'prefix%' (для показа всех норм сборника)"),
+    prefix: str = Query("", description="Фильтр по префиксу"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=500),
+    search: str = Query("", description="Поиск по коду и наименованию"),
+):
+    init_fsnb_db()
+    return list_norms_by_chapter(
+        supplement=supplement,
+        chapter_path=chapter,
+        chapter_prefix=chapter_prefix,
+        code_prefix=prefix,
+        page=page,
+        page_size=page_size,
+        search=search,
+    )
+
+
+@router.post(
+    "/fsnb/2022/supplements/{supplement}/upload",
+    summary="Загрузить XML-файлы базы ФСНБ-2022 в папку дополнения",
+)
+async def api_upload_fsnb_xml(
+    supplement: str,
+    files: list[UploadFile] = File(...),
+):
+    init_fsnb_db()
+    saved: list[str] = []
+    skipped: list[str] = []
+    for f in files:
+        fname = f.filename or ""
+        try:
+            data = await f.read()
+            save_uploaded_fsnb_xml(supplement, fname, data)
+            saved.append(Path(fname).name)
+        except ValueError as exc:
+            skipped.append(f"{fname}: {exc}")
+        except Exception as exc:
+            skipped.append(f"{fname}: {exc}")
+    return {"supplement": supplement, "saved": saved, "skipped": skipped}
+
+
+@router.post(
+    "/fsnb/2022/supplements/{supplement}/index",
+    summary="Переиндексировать конкретное дополнение ФСНБ-2022 (например, 20)",
+)
+def api_index_supplement(supplement: str, force: bool = Query(False)):
+    init_fsnb_db()
+    try:
+        stats = index_supplement(supplement, force=force)
+        return {"status": "ok", "supplement": supplement, "stats": stats}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.get("/price-zones/all", summary="Список всех ценовых зон плоским списком для выпадающих списков")
+def api_list_all_price_zones():
+    data = get_price_zones_data()
+    zones = data.get("all_zones", [])
+    return {
+        "total": len(zones),
+        "zones": [
+            {
+                "subject_code": z["subject_code"],
+                "subject_name": z["subject_name"],
+                "price_zone_code": z["price_zone_code"],
+                "price_zone_name": z["price_zone_name"],
+                "center_name": z["center_name"],
+                "label": (
+                    f"{z['subject_name']} — {z['price_zone_name']}"
+                    + (f" ({z['center_name']})" if z["center_name"] else "")
+                ),
+            }
+            for z in zones
+        ],
+    }
 
 
 @router.get("/indices/status", summary="Статус загруженных баз индексов Минстроя и сплит-форм ФГИС ЦС")

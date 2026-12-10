@@ -10,7 +10,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, FolderPlus, Library, Loader2, Trash2 } from "lucide-react";
-import { api, type Project, type ProjectCreate } from "@/lib/api";
+import { api, type PriceZoneOption, type Project, type ProjectCreate } from "@/lib/api";
 
 const EMPTY_FORM: ProjectCreate = {
   name: "",
@@ -32,6 +32,14 @@ export default function Home() {
     queryKey: ["projects"],
     queryFn: api.listProjects,
   });
+
+  // Ценовые зоны — выпадающий список, грузится из справочника ФГИС ЦС
+  const priceZonesQuery = useQuery({
+    queryKey: ["price-zones-all"],
+    queryFn: api.listPriceZones,
+    staleTime: 5 * 60 * 1000,
+  });
+  const priceZones = priceZonesQuery.data?.zones ?? [];
 
   const createMutation = useMutation({
     mutationFn: (data: ProjectCreate) => api.createProject(data),
@@ -221,13 +229,31 @@ export default function Home() {
                 </Field>
               </div>
               <Field label="Ценовая зона">
-                <input
-                  type="text"
-                  value={form.price_zone}
-                  onChange={(e) => setField("price_zone", e.target.value)}
-                  placeholder="например, Иркутская область, зона 2"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
-                />
+                {priceZonesQuery.isLoading ? (
+                  <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-500">
+                    <Loader2 className="size-3 animate-spin" /> Загрузка справочника…
+                  </div>
+                ) : priceZones.length === 0 ? (
+                  <select
+                    disabled
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-400"
+                  >
+                    <option>Справочник ценовых зон не загружен</option>
+                  </select>
+                ) : (
+                  <select
+                    value={form.price_zone}
+                    onChange={(e) => setField("price_zone", e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100 bg-white"
+                  >
+                    <option value="">— не выбрано —</option>
+                    {priceZones.map((z) => (
+                      <option key={`${z.subject_code}-${z.price_zone_code}`} value={z.label}>
+                        {z.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </Field>
               <Field label="Адрес">
                 <input

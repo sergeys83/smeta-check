@@ -274,8 +274,184 @@ export const api = {
   // ---- Справочники ----
 
   /** GET /api/dictionaries/fsnb/lookup — поиск кода расценки/ресурса в ФСНБ-2022/2020. */
-  lookupFsnb: (code: string, baseYear: string) =>
-    getJson<{ found: boolean; item?: unknown; code?: string; base_year?: string }>(
-      `/api/dictionaries/fsnb/lookup?code=${encodeURIComponent(code)}&base_year=${baseYear}`,
+  lookupFsnb: (code: string, baseYear: string, prefix?: string, supplement?: string) => {
+    const params = new URLSearchParams({
+      code,
+      base_year: baseYear,
+    });
+    if (prefix) params.set("prefix", prefix);
+    if (supplement) params.set("supplement", supplement);
+    return getJson<FsnbLookupResponse>(`/api/dictionaries/fsnb/lookup?${params.toString()}`);
+  },
+
+  /** GET /api/dictionaries/price-zones/all — все ценовые зоны плоским списком. */
+  listPriceZones: () =>
+    getJson<{ total: number; zones: PriceZoneOption[] }>(
+      "/api/dictionaries/price-zones/all",
     ),
+
+  /** GET /api/dictionaries/fsnb/2022/supplements/{supplement}/prefixes */
+  listFsnbPrefixes: (supplement: string) =>
+    getJson<{ supplement: string; prefixes: { code_prefix: string; norms_count: number }[] }>(
+      `/api/dictionaries/fsnb/2022/supplements/${encodeURIComponent(supplement)}/prefixes`,
+    ),
+
+  /** GET /api/dictionaries/fsnb/2022/supplements/{supplement}/chapters?prefix= */
+  listFsnbChapters: (supplement: string, prefix: string) => {
+    const params = new URLSearchParams({ prefix });
+    return getJson<{
+      supplement: string;
+      code_prefix: string;
+      chapters: { chapter_path: string; norms_count: number }[];
+    }>(
+      `/api/dictionaries/fsnb/2022/supplements/${encodeURIComponent(supplement)}/chapters?${params.toString()}`,
+    );
+  },
+
+  /** GET /api/dictionaries/fsnb/2022/supplements/{supplement}/norms */
+  listFsnbNorms: (
+    supplement: string,
+    params: { chapter?: string; chapter_prefix?: string; prefix?: string; page?: number; page_size?: number; search?: string },
+  ) => {
+    const q = new URLSearchParams();
+    if (params.chapter) q.set("chapter", params.chapter);
+    if (params.chapter_prefix) q.set("chapter_prefix", params.chapter_prefix);
+    if (params.prefix) q.set("prefix", params.prefix);
+    if (params.page) q.set("page", String(params.page));
+    if (params.page_size) q.set("page_size", String(params.page_size));
+    if (params.search) q.set("search", params.search);
+    return getJson<FsnbNormsPage>(
+      `/api/dictionaries/fsnb/2022/supplements/${encodeURIComponent(supplement)}/norms?${q.toString()}`,
+    );
+  },
+
+  /** POST /api/dictionaries/fsnb/2022/supplements/{supplement}/upload */
+  uploadFsnbXml: async (supplement: string, files: File[]) => {
+    const form = new FormData();
+    for (const f of files) form.append("files", f, f.name);
+    const r = await fetch(
+      `/api/dictionaries/fsnb/2022/supplements/${encodeURIComponent(supplement)}/upload`,
+      { method: "POST", body: form },
+    );
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({ detail: r.statusText }));
+      throw new Error(err.detail || `Ошибка запроса: ${r.status}`);
+    }
+    return r.json() as Promise<{ supplement: string; saved: string[]; skipped: string[] }>;
+  },
+
+  /** POST /api/dictionaries/fsnb/2022/supplements/{supplement}/index?force= */
+  indexFsnbSupplement: (supplement: string, force: boolean = false) => {
+    const q = new URLSearchParams({ force: String(force) });
+    return getJson<{
+      status: string;
+      supplement: string;
+      stats: Record<string, number>;
+    }>(
+      `/api/dictionaries/fsnb/2022/supplements/${encodeURIComponent(supplement)}/index?${q.toString()}`,
+      { method: "POST" },
+    );
+  },
+
+  /** GET /api/dictionaries/fsnb/status — статус баз ФСНБ. */
+  getFsnbStatus: () =>
+    getJson<FsnbStatus>("/api/dictionaries/fsnb/status"),
 };
+
+// ---- Справочники: ФСНБ ----
+
+export interface FsnbResource {
+  res_code?: string;
+  res_name?: string;
+  res_type?: string;
+  unit?: string;
+  quantity?: string | number;
+  is_abstract?: number | boolean;
+}
+
+export interface FsnbNormItem {
+  id?: number;
+  source_id?: number;
+  supplement?: string | number;
+  code_prefix?: string;
+  prefix?: string;
+  code?: string;
+  name?: string;
+  unit?: string;
+  nr_code?: string;
+  sp_code?: string;
+  chapter_path?: string;
+  base_year?: string | number;
+  cost?: number;
+  salary?: number;
+  machines?: number;
+  salary_mach?: number;
+  materials?: number;
+  resources?: FsnbResource[];
+}
+
+export interface FsnbResourcePrice {
+  id?: number;
+  source_id?: number;
+  supplement?: string | number;
+  category?: string;
+  prefix?: string;
+  code?: string;
+  name?: string;
+  unit?: string;
+  price_base?: number;
+  opt_cost?: number;
+  salary_mach?: number;
+  cost?: number;
+  base_year?: string | number;
+}
+
+export interface FsnbLookupResponse {
+  found: boolean;
+  type?: string;
+  item?: FsnbNormItem | FsnbResourcePrice;
+  code?: string;
+  base_year?: string;
+}
+
+export interface FsnbNormsPage {
+  items: FsnbNormItem[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface FsnbStatus {
+  fsnb_dir: string;
+  available_folders: string[];
+  indexed: {
+    supplement: string;
+    code_prefix: string;
+    collection: string;
+    decree_name: string;
+    filename: string;
+    records_count: number;
+    loaded_at: string;
+  }[];
+  fsnb_2020: {
+    dir: string;
+    db_path: string;
+    available_files: string[];
+    indexed: {
+      prefix: string;
+      decree: string;
+      filename: string;
+      records_count: number;
+      loaded_at: string;
+    }[];
+  };
+}
+
+export interface PriceZoneOption {
+  subject_code: string;
+  subject_name: string;
+  price_zone_code: string;
+  price_zone_name: string;
+  center_name: string;
+  label: string;
+}

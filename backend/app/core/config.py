@@ -1,23 +1,36 @@
+import os
 from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# Корень репозитория smeta-check (на три уровня выше app/core/config.py)
-ROOT_DIR = Path(__file__).resolve().parents[3]
+
+def _detect_root_dir() -> Path:
+    """Гибко определяет корень проекта и на флешке, и внутри Docker-контейнера."""
+    if env_root := os.getenv("SMETA_ROOT_DIR"):
+        return Path(env_root).resolve()
+    current = Path(__file__).resolve()
+    for parent in current.parents:
+        if (parent / "infra").exists():
+            return parent
+    return current.parents[2]
+
+
+ROOT_DIR = _detect_root_dir()
+BACKEND_DIR = ROOT_DIR / "backend" if (ROOT_DIR / "backend").exists() else ROOT_DIR
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    BACKEND_CORS_ORIGINS: list[str] = ["http://localhost:3000"]
+    BACKEND_CORS_ORIGINS: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
 
     # Пути к ресурсам и локальным хранилищам
     XSD_SCHEMAS_PATH: Path = ROOT_DIR / "infra" / "xsd"
-    LOCAL_STORAGE_PATH: Path = ROOT_DIR / "backend" / "uploads"
-    DATABASE_URL: str = f"sqlite+aiosqlite:///{(ROOT_DIR / 'backend' / 'smeta.db').as_posix()}"
+    DICTIONARIES_PATH: Path = ROOT_DIR / "infra" / "dictionaries"
+    LOCAL_STORAGE_PATH: Path = BACKEND_DIR / "uploads"
 
-    # Отдельная база проектов (SQLite, stdlib sqlite3 в app/api/projects.py).
-    # Отдельная настройка, чтобы не зависеть от DATABASE_URL окружения.
-    PROJECTS_DB_PATH: Path = ROOT_DIR / "backend" / "projects.db"
+    DATABASE_URL: str = f"sqlite+aiosqlite:///{(BACKEND_DIR / 'smeta.db').as_posix()}"
+    PROJECTS_DB_PATH: Path = BACKEND_DIR / "projects.db"
 
 
 settings = Settings()
+

@@ -1,16 +1,15 @@
 import re
-from typing import List, Optional, Tuple
+from typing import List, Optional
 from app.validators.engine import register_rule, AuditIssue
-from app.services.fsnb_service import find_resource
+from app.validators.rules.snb_helpers import lookup_resource_for_code, norm_text
 
 STAGE = "Сверка с Базой"
 GROUP = "Проверка определения позиций в оборудование"
 
 # В КСР (Классификаторе строительных ресурсов) книги 61–69 относятся к оборудованию (Методика № 421/пр)
-# Примеры кодов КСР: 61.1.01.01-0001, ТЦ_62.1.02.03_...
 EQUIPMENT_KSR_BOOKS = tuple(f"{i:02d}." for i in range(61, 70))
 
-# Маркеры в наименовании, характерные для оборудования (приборы, агрегаты, установки, шкафы управления и т.п.)
+# Маркеры в наименовании, характерные для оборудования
 EQUIPMENT_NAME_HINTS = (
     "насос ", "насосный агрегат", "вентилятор ", "кондиционер ", "чиллер ",
     "котел ", "водонагреватель ", "теплообменник ", "трансформатор ",
@@ -31,10 +30,6 @@ MATERIAL_NAME_HINTS = (
 )
 
 
-def _norm_text(s: Optional[str]) -> str:
-    return re.sub(r"\s+", " ", str(s or "").lower().replace("\xa0", " ").replace("ё", "е")).strip()
-
-
 def _extract_ksr_prefix(raw_code: str) -> str:
     """Извлекает код группы/позиции КСР из шифра (включая шифры КА вида ТЦ_61.1.01.01_...)."""
     c = raw_code.strip()
@@ -45,29 +40,6 @@ def _extract_ksr_prefix(raw_code: str) -> str:
     return m.group(1) if m else ""
 
 
-def _split_prefix_and_code(raw_code: str) -> Tuple[Optional[str], str]:
-    c = raw_code.strip()
-    if not c:
-        return None, ""
-    m = re.match(
-        r"^(ФСБЦ|ФСЭМ|ФССЦпг|ФССЦ|ТССЦпг|ТСЭМ|ТССЦ)[\s\-_:]+(.+)$",
-        c,
-        re.IGNORECASE,
-    )
-    if m:
-        return m.group(1), m.group(2).strip()
-    return None, c
-
-
-def _detect_base_year(lsr: dict, prefix: Optional[str]) -> str:
-    snb_type = str(lsr.get("snb_type") or lsr.get("snb_name") or "").upper()
-    method = str(lsr.get("method") or "").upper()
-    pref_u = (prefix or "").upper()
-    if "2020" in snb_type or method == "БИМ" or pref_u.startswith(("ФЕР", "ФССЦ", "ФСЭМ")):
-        return "2020"
-    return "2022"
-
-
 def _classify_resource_domain(lsr: dict, item: dict) -> Optional[str]:
     """
     Определяет ожидаемую принадлежность ресурсной позиции по данным ФСНБ, КСР и наименованию:
@@ -76,10 +48,10 @@ def _classify_resource_domain(lsr: dict, item: dict) -> Optional[str]:
     - None — однозначно определить нельзя
     """
     raw_code = str(item.get("code") or "").strip()
-    name_norm = f" {_norm_text(item.get('name'))} "
+    name_norm = f" {norm_text(item.get('name'))} "
     ksr_code = _extract_ksr_prefix(raw_code)
 
-    # 1. Проверка по книге КСР (книги 61–69 — оборудование, книги 01–59 — строительные материалы и изделия)
+    # 1. Проверка по книге КСР (книги 61–69 — оборудование, книги 01–59 — строительные материалы)
     if ksr_code:
         if ksr_code.startswith(EQUIPMENT_KSR_BOOKS):
             return "Equipment"
@@ -87,19 +59,15 @@ def _classify_resource_domain(lsr: dict, item: dict) -> Optional[str]:
         if 1 <= book_num <= 59:
             return "Material"
 
-    # 2. Проверка по справочнику ФСБЦ / ФССЦ
-    if raw_code and not raw_code.upper().startswith(("ТЦ_", "КА_", "ПРАЙС", "СЧЕТ", "КП")):
-        prefix, clean_code = _split_prefix_and_code(raw_code)
-        if clean_code:
-            base_year = _detect_base_year(lsr, prefix)
-            supplement = str(lsr.get("snb_addon") or "").strip() or None
-            db_res = find_resource(clean_code, supplement=supplement, base_year=base_year)
-            if db_res:
-                db_type = str(db_res.get("res_type") or db_res.get("type") or "").strip().lower()
-                if db_type in ("equipment", "оборудование"):
-                    return "Equipment"
-                if db_type in ("material", "материал"):
-                    return "Material"
+    # 2. Проверка по справочнику ФСБЦ / ФССЦ через snb_helpers
+    if raw_code:
+        db_res = lookup_resource_for_code(lsr, raw_code)
+        if db_res:
+            db_type = str(db_res.get("res_type") or db_res.get("type") or "").strip().lower()
+            if db_type in ("equipment", "оборудование"):
+                return "Equipment"
+            if db_type in ("material", "материал"):
+                return "Material"
 
     # 3. Эвристика по явным ключевым словам в наименовании (только для позиций без кода КСР)
     if not ksr_code:
@@ -168,8 +136,6 @@ def base_06_01_resource_as_material(package: dict, ctx: dict) -> List[AuditIssue
                     )
                 )
     return issues
-
-
 @register_rule(
     code="BASE-06-02",
     name="Проверка определения ресурсных позиций в состав «Оборудование»",

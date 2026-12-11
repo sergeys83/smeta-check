@@ -1,37 +1,18 @@
-import re
-from typing import List, Optional, Tuple
+from typing import List
 from app.validators.engine import register_rule, AuditIssue
-from app.services.fsnb_service import find_norm, find_resource
+from app.validators.rules.snb_helpers import (
+    NON_BASE_PREFIXES,
+    WORK_PREFIXES,
+    RES_PREFIXES,
+    split_prefix_and_code,
+    detect_base_year,
+    extract_addon_from_lsr,
+    lookup_norm_for_item,
+    lookup_resource_for_code,
+)
 
 STAGE = "Сверка с Базой"
 GROUP = "Проверка наличия кода норматива в ФСНБ"
-
-NON_BASE_PREFIXES = ("ТЦ_", "ТЦ-", "КА_", "ПРАЙС", "СЧЕТ", "КП", "ПЕРЕВОЗ", "ПГ_")
-WORK_PREFIXES = ("ГЭСНМР", "ГЭСНП", "ГЭСНМ", "ГЭСНР", "ГЭСН", "ФЕРМР", "ФЕРП", "ФЕРМ", "ФЕРР", "ФЕР", "ФССЦПГ")
-RES_PREFIXES = ("ФСБЦ", "ФСЭМ", "ФССЦ", "ТСЭМ", "ТССЦ")
-
-
-def _split_prefix_and_code(raw_code: str) -> Tuple[Optional[str], str]:
-    c = raw_code.strip()
-    if not c:
-        return None, ""
-    m = re.match(
-        r"^(ГЭСНмр|ГЭСНп|ГЭСНм|ГЭСНр|ГЭСН|ФЕРмр|ФЕРп|ФЕРм|ФЕРр|ФЕР|ФСБЦ|ФСЭМ|ФССЦпг|ФССЦ|ТСЭМ|ТССЦ)[\s\-_:]+(.+)$",
-        c,
-        re.IGNORECASE,
-    )
-    if m:
-        return m.group(1), m.group(2).strip()
-    return None, c
-
-
-def _detect_base_year(lsr: dict, prefix: Optional[str]) -> str:
-    snb_type = str(lsr.get("snb_type") or lsr.get("snb_name") or "").upper()
-    method = str(lsr.get("method") or "").upper()
-    pref_u = (prefix or "").upper()
-    if "2020" in snb_type or method == "БИМ" or pref_u.startswith(("ФЕР", "ФССЦ", "ФСЭМ")):
-        return "2020"
-    return "2022"
 
 
 @register_rule(
@@ -46,30 +27,28 @@ def base_02_01_norm_code_in_fsnb(package: dict, ctx: dict) -> List[AuditIssue]:
     for lsr in package.get("ЛСР", []):
         lsr_fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or lsr_fn
-        supplement = str(lsr.get("snb_addon") or "").strip() or None
 
         for item in lsr.get("items", []):
             raw_code = str(item.get("code") or "").strip()
             if not raw_code or raw_code.upper().startswith(NON_BASE_PREFIXES):
                 continue
 
-            prefix, clean_code = _split_prefix_and_code(raw_code)
+            prefix, clean_code = split_prefix_and_code(raw_code)
             if not clean_code:
                 continue
 
-            base_year = _detect_base_year(lsr, prefix)
+            base_year = detect_base_year(lsr, prefix)
+            supplement = extract_addon_from_lsr(lsr) if base_year == "2022" else None
             pref_u = (prefix or "").upper()
             is_work = bool(item.get("is_work")) or pref_u.startswith(WORK_PREFIXES)
 
             found = None
             if is_work:
-                found = find_norm(clean_code, code_prefix=prefix, supplement=supplement, base_year=base_year)
-                if found is None and prefix:
-                    found = find_norm(clean_code, code_prefix=None, supplement=supplement, base_year=base_year)
+                found = lookup_norm_for_item(lsr, item)
             else:
-                found = find_resource(clean_code, supplement=supplement, base_year=base_year)
+                found = lookup_resource_for_code(lsr, raw_code)
                 if found is None and pref_u.startswith(RES_PREFIXES):
-                    found = find_norm(clean_code, code_prefix=prefix, supplement=supplement, base_year=base_year)
+                    found = lookup_norm_for_item(lsr, item)
 
             if found is None:
                 issues.append(

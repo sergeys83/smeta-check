@@ -1,3 +1,4 @@
+import asyncio
 from typing import List, Optional
 from fastapi import APIRouter, UploadFile, File, Query
 from fastapi.responses import StreamingResponse, HTMLResponse
@@ -59,7 +60,7 @@ async def local_test_ui():
         <div class="card">
             <h2>Проверка пакета сметной документации</h2>
             <div class="box">
-                <div>Выберите папку с проектом целиком или выделите несколько файлов (.gge, .xml, .gsfx,.zip)</div>
+                <div>Выберите папку с проектом целиком или выделите несколько файлов (.gge, .xml, .gsfx, .zip)</div>
                 <div class="btn-group">
                     <label class="file-btn">
                         📁 Выбрать всю папку
@@ -86,7 +87,6 @@ async def local_test_ui():
             <button id="submit-btn" onclick="runAudit()" disabled>Запустить проверку и скачать Excel-протокол</button>
             <div id="status"></div>
         </div>
-
         <script>
             let selectedFiles = [];
 
@@ -169,46 +169,30 @@ async def local_test_ui():
     </html>
     """
 
-@router.get("/rules", summary="1. Список всех доступных проверок (для выбора на фронтенде)")
-async def list_audit_rules():
-    return {"rules": get_available_rules()}
 
-@router.post(
-    "/audit-excel",
-    summary="2. Тестирование: проверить пакет и скачать 8-колоночный Excel",
-    openapi_extra=MULTIPART_FILES_SCHEMA,
-)
-async def audit_files_to_excel(
-    files: List[UploadFile] = File(...),
-    rules: Optional[List[str]] = Query(None, description="Коды выбранных правил (если пусто — запускаются все)"),
-    is_reexamination: bool = Query(False, description="Повторная экспертиза (без обязательной привязки к ВОР)"),
+def _audit_excel_sync(
+    raw_files: list[tuple[str, bytes]],
+    rules: Optional[List[str]],
+    is_reexamination: bool,
 ):
-    raw_files = [(f.filename, await f.read()) for f in files]
     package = parse_uploaded_package(raw_files)
-    issues = run_package_audit(raw_files, package, selected_rules=rules, is_reexamination=is_reexamination)
-    excel_stream = export_issues_to_excel(issues)
+    issues = run_package_audit(
+        raw_files, package, selected_rules=rules, is_reexamination=is_reexamination
+    )
+    return export_issues_to_excel(issues)
 
-    return StreamingResponse(
-        excel_stream,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="Protocol_Audit.xlsx"'},
+
+def _audit_json_sync(
+    raw_files: list[tuple[str, bytes]],
+    rules: Optional[List[str]],
+    is_reexamination: bool,
+) -> dict:
+    package = parse_uploaded_package(raw_files)
+    issues = run_package_audit(
+        raw_files, package, selected_rules=rules, is_reexamination=is_reexamination
     )
 
-@router.post(
-    "/audit",
-    summary="3. Для фронтенда: экранные формы документов + общий и детальный протокол",
-    openapi_extra=MULTIPART_FILES_SCHEMA,
-)
-async def audit_files_for_frontend(
-    files: List[UploadFile] = File(...),
-    rules: Optional[List[str]] = Query(None, description="Коды выбранных правил (если пусто — запускаются все)"),
-    is_reexamination: bool = Query(False, description="Повторная экспертиза"),
-):
-    raw_files = [(f.filename, await f.read()) for f in files]
-    package = parse_uploaded_package(raw_files)
-    issues = run_package_audit(raw_files, package, selected_rules=rules, is_reexamination=is_reexamination)
-
-    issues_by_file = {}
+    issues_by_file: dict[str, list] = {}
     for issue in issues:
         key = issue.filename or "Пакет в целом"
         issues_by_file.setdefault(key, []).append(issue.model_dump())
@@ -224,3 +208,45 @@ async def audit_files_for_frontend(
             "notices": sum(1 for i in issues if i.severity == "Уведомление"),
         },
     }
+
+
+@router.get("/rules", summary="1. Список всех доступных проверок (для выбора на фронтенде)")
+async def list_audit_rules():
+    return {"rules": get_available_rules()}
+
+
+@router.post(
+    "/audit-excel",
+    summary="2. Тестирование: проверить пакет и скачать 8-колоночный Excel",
+    openapi_extra=MULTIPART_FILES_SCHEMA,
+)
+async def audit_files_to_excel(
+    files: List[UploadFile] = File(...),
+    rules: Optional[List[str]] = Query(None, description="Коды выбранных правил (если пусто — запускаются все)"),
+    is_reexamination: bool = Query(False, description="Повторная экспертиза (без обязательной привязки к ВОР)"),
+):
+    raw_files = [(f.filename or "unnamed.xml", await f.read()) for f in files]
+    excel_stream = await asyncio.to_thread(
+        _audit_excel_sync, raw_files, rules, is_reexamination
+    )
+    return StreamingResponse(
+        excel_stream,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="Protocol_Audit.xlsx"'},
+    )
+
+
+@router.post(
+    "/audit",
+    summary="3. Для фронтенда: экранные формы документов + общий и детальный протокол",
+    openapi_extra=MULTIPART_FILES_SCHEMA,
+)
+async def audit_files_for_frontend(
+    files: List[UploadFile] = File(...),
+    rules: Optional[List[str]] = Query(None, description="Коды выбранных правил (если пусто — запускаются все)"),
+    is_reexamination: bool = Query(False, description="Повторная экспертиза"),
+):
+    raw_files = [(f.filename or "unnamed.xml", await f.read()) for f in files]
+    return await asyncio.to_thread(
+        _audit_json_sync, raw_files, rules, is_reexamination
+    )

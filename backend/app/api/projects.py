@@ -1,9 +1,8 @@
 """API проектов: создание, список, загрузка файлов (группой или папкой),
 запуск пакетной проверки по уже сохранённым файлам проекта.
-
-Хранение: SQLite (stdlib sqlite3, без ORM) + файлы на диске в
-LOCAL_STORAGE_PATH/projects/<id>/<filename>.
 """
+import asyncio
+import shutil
 import sqlite3
 import threading
 from datetime import datetime, timezone
@@ -22,47 +21,56 @@ from app.validators.engine import run_package_audit, export_issues_to_excel
 router = APIRouter()
 
 _DB_PATH = str(settings.PROJECTS_DB_PATH)
-
 _WRITE_LOCK = threading.Lock()
-
 _ALLOWED_EXT = (".gge", ".xml", ".gsfx", ".zip")
-
-
 _PROJECT_COLUMNS = ("code", "obj_date", "price_zone", "address")
 
 
 def _conn() -> sqlite3.Connection:
-    con = sqlite3.connect(_DB_PATH)
+    con = sqlite3.connect(_DB_PATH, timeout=30.0, check_same_thread=False)
     con.row_factory = sqlite3.Row
-    con.execute(
-        "CREATE TABLE IF NOT EXISTS projects ("
-        " id INTEGER PRIMARY KEY AUTOINCREMENT,"
-        " name TEXT NOT NULL,"
-        " code TEXT,"
-        " obj_date TEXT,"
-        " price_zone TEXT,"
-        " address TEXT,"
-        " created_at TEXT NOT NULL)"
-    )
-    # Миграция старых баз: добавляем недостающие реквизиты
-    existing = {r[1] for r in con.execute("PRAGMA table_info(projects)")}
-    for col in _PROJECT_COLUMNS:
-        if col not in existing:
-            con.execute(f"ALTER TABLE projects ADD COLUMN {col} TEXT")
-    con.commit()
-    con.execute(
-        "CREATE TABLE IF NOT EXISTS project_files ("
-        " id INTEGER PRIMARY KEY AUTOINCREMENT,"
-        " project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,"
-        " filename TEXT NOT NULL,"
-        " size INTEGER NOT NULL,"
-        " uploaded_at TEXT NOT NULL)"
-    )
-    con.execute(
-        "CREATE UNIQUE INDEX IF NOT EXISTS ux_project_files "
-        "ON project_files(project_id, filename)"
-    )
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA synchronous=NORMAL")
+    con.execute("PRAGMA foreign_keys=ON")
     return con
+
+
+def init_projects_db() -> None:
+    """Однократная инициализация и миграция схемы projects.db при старте сервера."""
+    settings.PROJECTS_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    con = _conn()
+    try:
+        with _WRITE_LOCK:
+            con.execute(
+                "CREATE TABLE IF NOT EXISTS projects ("
+                " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                " name TEXT NOT NULL,"
+                " code TEXT,"
+                " obj_date TEXT,"
+                " price_zone TEXT,"
+                " address TEXT,"
+                " created_at TEXT NOT NULL)"
+            )
+            existing = {r[1] for r in con.execute("PRAGMA table_info(projects)")}
+            for col in _PROJECT_COLUMNS:
+                if col not in existing:
+                    con.execute(f"ALTER TABLE projects ADD COLUMN {col} TEXT")
+
+            con.execute(
+                "CREATE TABLE IF NOT EXISTS project_files ("
+                " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                " project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,"
+                " filename TEXT NOT NULL,"
+                " size INTEGER NOT NULL,"
+                " uploaded_at TEXT NOT NULL)"
+            )
+            con.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_project_files "
+                "ON project_files(project_id, filename)"
+            )
+            con.commit()
+    finally:
+        con.close()
 
 
 def _project_dir(project_id: int) -> Path:
@@ -77,8 +85,6 @@ def _get_project_or_404(con: sqlite3.Connection, project_id: int) -> sqlite3.Row
         raise HTTPException(status_code=404, detail=f"Проект {project_id} не найден")
     return row
 
-
-# ---------------- схемы запросов ----------------
 
 class ProjectCreate(BaseModel):
     name: str = ""
@@ -100,24 +106,16 @@ def _project_row(r: sqlite3.Row) -> dict:
     }
 
 
-# ---------------- CRUD проектов ----------------
-
 @router.get("", summary="Список проектов")
 async def list_projects():
     con = _conn()
     try:
         rows = con.execute(
-            "SELECT p.*,(SELECT COUNT(*) FROM project_files f WHERE f.project_id = p.id)"
+            "SELECT p.*, (SELECT COUNT(*) FROM project_files f WHERE f.project_id = p.id)"
             " AS files_count FROM projects p ORDER BY p.id ASC"
         ).fetchall()
         return {
-            "projects": [
-                {
-                    **_project_row(r),
-                    "files_count": r["files_count"],
-                }
-                for r in rows
-            ]
+            "projects": [{**_project_row(r), "files_count": r["files_count"]} for r in rows]
         }
     finally:
         con.close()
@@ -185,20 +183,16 @@ async def delete_project(project_id: int):
     try:
         _get_project_or_404(con, project_id)
         with _WRITE_LOCK:
-            con.execute("PRAGMA foreign_keys=ON")
             con.execute("DELETE FROM project_files WHERE project_id=?", (project_id,))
             con.execute("DELETE FROM projects WHERE id=?", (project_id,))
             con.commit()
     finally:
         con.close()
-    import shutil
 
     shutil.rmtree(_project_dir(project_id), ignore_errors=True)
     logger.info(f"Проект {project_id} удалён вместе с файлами")
     return {"ok": True}
 
-
-# ---------------- файлы проекта ----------------
 
 @router.post("/{project_id}/files", summary="Загрузить файлы в проект (группой или папкой)")
 async def upload_project_files(
@@ -211,18 +205,19 @@ async def upload_project_files(
         target_dir = _project_dir(project_id)
         saved = 0
         skipped: List[str] = []
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
         for f in files:
             fname = Path(f.filename or "").name
             if not fname:
                 skipped.append(f.filename or "")
                 continue
             ext = Path(fname).suffix.lower()
-            data = await f.read()
             if ext not in _ALLOWED_EXT:
                 skipped.append(fname)
                 continue
+            data = await f.read()
             (target_dir / fname).write_bytes(data)
-            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
             with _WRITE_LOCK:
                 con.execute(
                     "INSERT INTO project_files(project_id, filename, size, uploaded_at)"
@@ -232,7 +227,8 @@ async def upload_project_files(
                     (project_id, fname, len(data), now),
                 )
                 con.commit()
-                saved += 1
+            saved += 1
+
         rows = con.execute(
             "SELECT id, filename, size, uploaded_at FROM project_files"
             " WHERE project_id=? ORDER BY filename",
@@ -275,28 +271,17 @@ async def delete_project_file(project_id: int, file_id: int):
     return {"ok": True}
 
 
-# ---------------- проверка проекта ----------------
-
-@router.get(
-    "/{project_id}/documents",
-    summary="Разбор сохранённых файлов проекта: экранные формы документов (без проверок)",
-)
-async def project_documents(project_id: int):
+def _load_project_files_sync(project_id: int) -> list[tuple[str, bytes]]:
     con = _conn()
     try:
-        raw_files = _load_project_files(con, project_id)
+        _get_project_or_404(con, project_id)
+        rows = con.execute(
+            "SELECT filename FROM project_files WHERE project_id=? ORDER BY filename",
+            (project_id,),
+        ).fetchall()
     finally:
         con.close()
-    package = parse_uploaded_package(raw_files)
-    return {"documents": package["documents"]}
 
-
-def _load_project_files(con: sqlite3.Connection, project_id: int) -> list[tuple[str, bytes]]:
-    _get_project_or_404(con, project_id)
-    rows = con.execute(
-        "SELECT filename FROM project_files WHERE project_id=? ORDER BY filename",
-        (project_id,),
-    ).fetchall()
     target_dir = _project_dir(project_id)
     raw_files: list[tuple[str, bytes]] = []
     for r in rows:
@@ -311,13 +296,19 @@ def _load_project_files(con: sqlite3.Connection, project_id: int) -> list[tuple[
     return raw_files
 
 
-def _project_audit_response(con: sqlite3.Connection, project_id: int, rules, is_reexamination: bool):
-    raw_files = _load_project_files(con, project_id)
+def _run_documents_sync(project_id: int) -> dict:
+    raw_files = _load_project_files_sync(project_id)
+    package = parse_uploaded_package(raw_files)
+    return {"documents": package["documents"]}
+
+
+def _run_audit_sync(project_id: int, rules: Optional[List[str]], is_reexamination: bool) -> dict:
+    raw_files = _load_project_files_sync(project_id)
     package = parse_uploaded_package(raw_files)
     issues = run_package_audit(
         raw_files, package, selected_rules=rules, is_reexamination=is_reexamination
     )
-    issues_by_file = {}
+    issues_by_file: dict[str, list] = {}
     for issue in issues:
         key = issue.filename or "Пакет в целом"
         issues_by_file.setdefault(key, []).append(issue.model_dump())
@@ -334,17 +325,30 @@ def _project_audit_response(con: sqlite3.Connection, project_id: int, rules, is_
     }
 
 
+def _run_audit_excel_sync(project_id: int, rules: Optional[List[str]], is_reexamination: bool):
+    raw_files = _load_project_files_sync(project_id)
+    package = parse_uploaded_package(raw_files)
+    issues = run_package_audit(
+        raw_files, package, selected_rules=rules, is_reexamination=is_reexamination
+    )
+    return export_issues_to_excel(issues)
+
+
+@router.get(
+    "/{project_id}/documents",
+    summary="Разбор сохранённых файлов проекта: экранные формы документов (без проверок)",
+)
+async def project_documents(project_id: int):
+    return await asyncio.to_thread(_run_documents_sync, project_id)
+
+
 @router.post("/{project_id}/audit", summary="Проверить сохранённые файлы проекта (JSON для фронтенда)")
 async def audit_project(
     project_id: int,
     rules: Optional[List[str]] = Query(None, description="Коды правил (если пусто — все)"),
     is_reexamination: bool = Query(False, description="Повторная экспертиза"),
 ):
-    con = _conn()
-    try:
-        return _project_audit_response(con, project_id, rules, is_reexamination)
-    finally:
-        con.close()
+    return await asyncio.to_thread(_run_audit_sync, project_id, rules, is_reexamination)
 
 
 @router.post("/{project_id}/audit-excel", summary="Проверить проект и скачать Protocol_Audit.xlsx")
@@ -353,16 +357,9 @@ async def audit_project_excel(
     rules: Optional[List[str]] = Query(None),
     is_reexamination: bool = Query(False),
 ):
-    con = _conn()
-    try:
-        raw_files = _load_project_files(con, project_id)
-    finally:
-        con.close()
-    package = parse_uploaded_package(raw_files)
-    issues = run_package_audit(
-        raw_files, package, selected_rules=rules, is_reexamination=is_reexamination
+    excel_stream = await asyncio.to_thread(
+        _run_audit_excel_sync, project_id, rules, is_reexamination
     )
-    excel_stream = export_issues_to_excel(issues)
     return StreamingResponse(
         excel_stream,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

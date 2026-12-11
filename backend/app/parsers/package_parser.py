@@ -407,6 +407,7 @@ def _parse_lsr_item(
     if cost is not None:
         prefix = _txt(cost, "./*[local-name()='Prefix']")
         code = _txt(cost, "./*[local-name()='Code']")
+        per_unit = _find_first(cost, "./*[local-name()='PerUnit']")
 
         ovh_node = _find_first(item, ".//*[local-name()='Overheads']") or _find_first(item, ".//*[local-name()='Overhead']")
         prf_node = _find_first(item, ".//*[local-name()='Profits']") or _find_first(item, ".//*[local-name()='Profit']")
@@ -432,7 +433,14 @@ def _parse_lsr_item(
             }
 
         sub_resources = []
-        for sub_res in item.xpath("./*[local-name()='Resources']/*"):
+        res_xpath = (
+            "./*[local-name()='ResourcesInternal']/* | "
+            "./*[local-name()='Resources']/*"
+        )
+        for sub_res in item.xpath(res_xpath):
+            sr_tag = etree.QName(sub_res).localname
+            if sr_tag not in ("Worker", "Machine", "Material", "Equipment", "Transport"):
+                continue
             sr_pref = _txt(sub_res, "./*[local-name()='Prefix']")
             sr_code = _txt(sub_res, "./*[local-name()='Code']")
             sr_full = (
@@ -440,14 +448,18 @@ def _parse_lsr_item(
                 if sr_pref and sr_code and not sr_code.startswith(sr_pref)
                 else (sr_code or sr_pref)
             )
+            is_unacc = sub_res.getparent() is not None and etree.QName(sub_res.getparent()).localname == "Resources"
             sub_resources.append({
+                "res_type": sr_tag,
                 "code": sr_full,
+                "raw_code": sr_code,
                 "name": _txt(sub_res, "./*[local-name()='Name']"),
                 "unit": _txt(sub_res, "./*[local-name()='Unit']"),
                 "qty_per_unit": _flt(_txt(sub_res, "./*[local-name()='Consumption']")),
                 "norm_qty": _flt(_txt(sub_res, "./*[local-name()='Consumption']")),
                 "total_base": _flt(_txt(sub_res, "./*[local-name()='PriceTotalBase']")),
                 "total_cur": _flt(_txt(sub_res, "./*[local-name()='PriceTotalCur']")),
+                "is_unaccounted": is_unacc,
                 "linked_item_num": _txt(sub_res, "./*[local-name()='LinkResource']/*[local-name()='Num']"),
             })
 
@@ -455,10 +467,18 @@ def _parse_lsr_item(
             "num": _txt(cost, "./*[local-name()='Num']", str(idx)),
             "section_num": sec_num,
             "section_name": sec_name,
+            "prefix": prefix,
             "code": f"{prefix} {code}".strip(),
             "name": _txt(cost, "./*[local-name()='Name']"),
             "unit": _txt(cost, "./*[local-name()='Unit']"),
             "qty": _flt(_txt(cost, "./*[local-name()='QuantityTotal']") or _txt(cost, "./*[local-name()='Quantity']")),
+            "unit_pz": _flt(_txt(per_unit, "./*[local-name()='Direct']")),
+            "unit_ot": _flt(_txt(per_unit, "./*[local-name()='WorkersSalary']") or _txt(per_unit, "./*[local-name()='Salary']")),
+            "unit_otm": _flt(_txt(per_unit, "./*[local-name()='MachinistsSalary']") or _txt(per_unit, "./*[local-name()='SalaryMach']")),
+            "unit_em": _flt(_txt(per_unit, "./*[local-name()='Machines']")),
+            "unit_mat": _flt(_txt(per_unit, "./*[local-name()='Materials']")),
+            "unit_zt": _flt(_txt(per_unit, "./*[local-name()='LaborCosts']")),
+            "unit_ztm": _flt(_txt(per_unit, "./*[local-name()='MachinistLaborCosts']") or _txt(per_unit, "./*[local-name()='MachinistsLaborCosts']")),
             "direct_base": _flt(_txt(base_node, "./*[local-name()='Direct']")),
             "direct_cur": _flt(_txt(cur_node, "./*[local-name()='Direct']")),
             "ot_base": _flt(_txt(base_node, "./*[local-name()='Salary']")),
@@ -484,7 +504,7 @@ def _parse_lsr_item(
             "is_work": True,
             "resources": sub_resources,
         }
-
+   
     res_node = None
     res_tag = ""
     for t in ("Material", "Equipment", "Machine", "Transport", "Other"):
@@ -706,6 +726,8 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
         )
 
         cur_year = _txt(root, ".//*[local-name()='PriceLevelCur']/*[local-name()='Year']")
+        base_year = _txt(root, ".//*[local-name()='PriceLevelBase']/*[local-name()='Year']")
+  
         cur_quarter = _txt(root, ".//*[local-name()='PriceLevelCur']/*[local-name()='Quarter']")
         cur_date = _txt(root, ".//*[local-name()='PriceLevelCur']/*[local-name()='Date']")
         if cur_year and cur_quarter:
@@ -777,6 +799,7 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
             **{k: v for k, v in costs.items() if k.endswith("_rub")},
             "sections": sections,
             "items": items,
+            "base_year": base_year,
         }
 
     # 2. ВЕДОМОСТЬ ОБЪЕМОВ РАБОТ (ВОР)

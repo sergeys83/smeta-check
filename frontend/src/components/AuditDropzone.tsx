@@ -3,7 +3,7 @@
 import { useCallback, useRef, useState } from "react";
 import { UploadCloud, FolderUp, FileCode, X } from "lucide-react";
 
-const ALLOWED_EXT = [".gge", ".xml", ".gsfx"];
+const ALLOWED_EXT = [".gge", ".xml", ".gsfx", ".zip"];
 
 function filterAllowed(files: FileList | File[]): File[] {
   return Array.from(files).filter((f) =>
@@ -109,7 +109,7 @@ export function AuditDropzone({
           ref={filesInputRef}
           type="file"
           multiple
-          accept=".gge,.xml,.gsfx"
+          accept=".gge,.xml,.gsfx,.zip"
           className="hidden"
           onChange={(e) => {
             if (e.target.files) accept(e.target.files);

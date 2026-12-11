@@ -7,6 +7,9 @@
 
 // ---- Типы ответов бэкенда (соответствуют app/validators/engine.py) ----
 
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+
+
 export interface AuditRule {
   code: string;
   name: string;
@@ -137,13 +140,15 @@ export interface UploadResult {
 // ---- Методы ----
 
 async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(url, init);
+  const fullUrl = url.startsWith("http") ? url : `${API_BASE}${url}`;
+  const r = await fetch(fullUrl, init);
   if (!r.ok) {
     const err = await r.json().catch(() => ({ detail: r.statusText }));
     throw new Error(err.detail || `Ошибка запроса: ${r.status}`);
   }
   return r.json();
 }
+
 
 export const api = {
   /** GET /api/checks/rules — список доступных правил. */
@@ -153,7 +158,13 @@ export const api = {
   _auditParams: (rules: string[] | null, isReexamination: boolean) => {
     const params = new URLSearchParams();
     params.set("is_reexamination", String(isReexamination));
-    if (rules && rules.length > 0) for (const r of rules) params.append("rules", r);
+    if (rules !== null) {
+      if (rules.length === 0) {
+        params.append("rules", "__none__");
+      } else {
+        for (const r of rules) params.append("rules", r);
+      }
+    }
     return params.toString();
   },
 
@@ -178,7 +189,7 @@ export const api = {
     params.set("is_reexamination", String(isReexamination));
     if (rules && rules.length > 0) for (const r of rules) params.append("rules", r);
 
-    const r = await fetch(`/api/checks/audit-excel?${params.toString()}`, {
+    const r = await fetch(`${API_BASE}/api/checks/audit-excel?${params.toString()}`, {
       method: "POST",
       body: form,
     });
@@ -212,7 +223,7 @@ export const api = {
 
   /** DELETE /api/projects/{id} — удалить проект вместе с файлами. */
   deleteProject: async (id: number) => {
-    const r = await fetch(`/api/projects/${id}`, { method: "DELETE" });
+    const r = await fetch(`${API_BASE}/api/projects/${id}`, { method: "DELETE" });
     if (!r.ok) {
       const err = await r.json().catch(() => ({ detail: r.statusText }));
       throw new Error(err.detail || `Ошибка запроса: ${r.status}`);
@@ -234,7 +245,7 @@ export const api = {
 
   /** DELETE /api/projects/{id}/files/{fileId} — удалить файл из проекта. */
   deleteFile: async (projectId: number | string, fileId: number) => {
-    const r = await fetch(`/api/projects/${projectId}/files/${fileId}`, { method: "DELETE" });
+    const r = await fetch(`${API_BASE}/api/projects/${projectId}/files/${fileId}`, { method: "DELETE" });
     if (!r.ok) {
       const err = await r.json().catch(() => ({ detail: r.statusText }));
       throw new Error(err.detail || `Ошибка запроса: ${r.status}`);
@@ -253,7 +264,7 @@ export const api = {
 
   /** POST /api/projects/{id}/audit-excel — проверка проекта + скачивание протокола. */
   downloadProjectExcel: async (id: number | string, rules: string[] | null, isReexamination: boolean) => {
-    const r = await fetch(`/api/projects/${id}/audit-excel?${api._auditParams(rules, isReexamination)}`, {
+    const r = await fetch(`${API_BASE}/api/projects/${id}/audit-excel?${api._auditParams(rules, isReexamination)}`, {
       method: "POST",
     });
     if (!r.ok) {
@@ -330,7 +341,7 @@ export const api = {
     const form = new FormData();
     for (const f of files) form.append("files", f, f.name);
     const r = await fetch(
-      `/api/dictionaries/fsnb/2022/supplements/${encodeURIComponent(supplement)}/upload`,
+      `${API_BASE}/api/dictionaries/fsnb/2022/supplements/${encodeURIComponent(supplement)}/upload`,
       { method: "POST", body: form },
     );
     if (!r.ok) {

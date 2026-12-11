@@ -230,13 +230,13 @@ def _check_section_metric(
             calc_map = _sum_section_items(s_items)
             expected_val = calc_map[calc_key]
 
-        if actual_val == 0.0 and expected_val == 0.0:
-            continue
+            if actual_val == 0.0 and expected_val == 0.0:
+                continue
 
         # В РИМ тег <PriceBase> в итогах сметы необязателен (minOccurs="0"):
         # если он не выгружен в шапку (0.0), не считаем это ошибкой расхождения
-        if str(lsr.get("method") or "").upper() == "РИМ" and calc_key.endswith("_base") and actual_val == 0.0:
-            continue
+            if str(lsr.get("method") or "").upper() == "РИМ" and calc_key.endswith("_base") and actual_val == 0.0:
+                continue
 
 
             if abs(actual_val - expected_val) > RUB_TOLERANCE:

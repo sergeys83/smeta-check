@@ -1,13 +1,21 @@
 import sqlite3
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from lxml import etree
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
-FSNB_DIR = PROJECT_ROOT / "infra" / "dictionaries" / "FSNB-2022"
-DB_PATH = PROJECT_ROOT / "infra" / "dictionaries" / "fsnb2022.db"
-FSNB_2020_DIR = PROJECT_ROOT / "infra" / "dictionaries" / "FSNB-2020"
-DB_2020_PATH = PROJECT_ROOT / "infra" / "dictionaries" / "fsnb2020.db"
+from app.core.config import settings
+
+FSNB_DIR = settings.DICTIONARIES_PATH / "FSNB-2022"
+DB_PATH = settings.DICTIONARIES_PATH / "fsnb2022.db"
+FSNB_2020_DIR = settings.DICTIONARIES_PATH / "FSNB-2020"
+DB_2020_PATH = settings.DICTIONARIES_PATH / "fsnb2020.db"
+
+
+def clear_fsnb_cache() -> None:
+    """Сбрасывает кэш поиска расценок и ресурсов после переиндексации базы."""
+    find_norm.cache_clear()
+    find_resource.cache_clear()
 
 
 def _ensure_column(conn: sqlite3.Connection, table: str, column: str, decl: str) -> None:
@@ -636,14 +644,14 @@ def save_uploaded_fsnb_xml(supplement: str, filename: str, data: bytes) -> Path:
     target.write_bytes(data)
     return target
 
-
+@lru_cache(maxsize=16384)
 def find_norm(
     code: str,
     code_prefix: str | None = None,
     supplement: str | None = None,
     base_year: str = "2022",
 ) -> dict[str, Any] | None:
-    """Поиск расценки ГЭСН/ФЕР по коду с автовыбором базы 2020 или 2022."""
+    """Поиск расценки ГЭСН/ФЕР по коду с автовыбором базы 2020 или 2022 и LRU-кэшем."""
     clean_code = code.strip()
     pref = (code_prefix or "").strip()
     use_2020 = str(base_year) == "2020" or pref.upper().startswith(("ФЕР", "ФССЦ", "ФСЭМ"))
@@ -651,7 +659,7 @@ def find_norm(
     if use_2020:
         if not DB_2020_PATH.exists():
             return None
-        with sqlite3.connect(DB_2020_PATH) as conn:
+        with sqlite3.connect(f"file:{DB_2020_PATH.as_posix()}?mode=ro", uri=True) as conn:
             conn.row_factory = sqlite3.Row
             query = "SELECT *, prefix AS code_prefix, '2020' AS base_year FROM fsnb_norms WHERE code = ?"
             params: list[Any] = [clean_code]
@@ -675,7 +683,7 @@ def find_norm(
 
     if not DB_PATH.exists():
         return None
-    with sqlite3.connect(DB_PATH) as conn:
+    with sqlite3.connect(f"file:{DB_PATH.as_posix()}?mode=ro", uri=True) as conn:
         conn.row_factory = sqlite3.Row
         query = "SELECT *, '2022' AS base_year FROM fsnb_norms WHERE code = ?"
         params = [clean_code]
@@ -704,17 +712,18 @@ def find_norm(
         return norm_dict
 
 
+@lru_cache(maxsize=32768)
 def find_resource(
     code: str,
     supplement: str | None = None,
     base_year: str = "2022",
 ) -> dict[str, Any] | None:
-    """Поиск ресурса ФСБЦ (2022) или ФССЦ/ФСЭМ (2020) по коду."""
+    """Поиск ресурса ФСБЦ (2022) или ФССЦ/ФСЭМ (2020) по коду с LRU-кэшем."""
     clean_code = code.strip()
     if str(base_year) == "2020":
         if not DB_2020_PATH.exists():
             return None
-        with sqlite3.connect(DB_2020_PATH) as conn:
+        with sqlite3.connect(f"file:{DB_2020_PATH.as_posix()}?mode=ro", uri=True) as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute(
                 "SELECT *, cost AS price_base, '2020' AS base_year FROM fsbc_prices WHERE code = ? LIMIT 1",
@@ -724,7 +733,7 @@ def find_resource(
 
     if not DB_PATH.exists():
         return None
-    with sqlite3.connect(DB_PATH) as conn:
+    with sqlite3.connect(f"file:{DB_PATH.as_posix()}?mode=ro", uri=True) as conn:
         conn.row_factory = sqlite3.Row
         if supplement:
             row = conn.execute(

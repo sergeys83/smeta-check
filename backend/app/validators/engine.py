@@ -244,11 +244,13 @@ def run_package_audit(
     all_issues.extend(validate_package_xsd(raw_files))
 
     context = {"is_reexamination": is_reexamination}
-    rules_to_run = (
-        [RULES_CATALOG[code] for code in selected_rules if code in RULES_CATALOG]
-        if selected_rules
-        else list(RULES_CATALOG.values())
-    )
+    if selected_rules is None:
+        rules_to_run = list(RULES_CATALOG.values())
+    else:
+        rules_to_run = [
+            RULES_CATALOG[code] for code in selected_rules if code in RULES_CATALOG
+        ]
+
 
     for rule in rules_to_run:
         try:

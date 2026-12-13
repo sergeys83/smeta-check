@@ -670,9 +670,11 @@ def find_norm(
             if not row:
                 return None
             norm_dict = dict(row)
+            res_cols = {r[1] for r in conn.execute("PRAGMA table_info(fsnb_norm_resources)").fetchall()}
+            res_type_expr = "res_type" if "res_type" in res_cols else "'' AS res_type"
             res_rows = conn.execute(
-                """
-                SELECT res_code, res_name, res_type, unit, quantity, is_abstract
+                f"""
+                SELECT res_code, res_name, {res_type_expr}, unit, quantity, is_abstract
                 FROM fsnb_norm_resources
                 WHERE norm_code = ? AND prefix = ?
                 """,
@@ -680,6 +682,7 @@ def find_norm(
             ).fetchall()
             norm_dict["resources"] = [dict(r) for r in res_rows]
             return norm_dict
+
 
     if not DB_PATH.exists():
         return None

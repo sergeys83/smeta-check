@@ -215,6 +215,9 @@ def _check_section_metric(
 ) -> List[AuditIssue]:
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
+        if str(lsr.get("method") or "").upper() == "РИМ" and calc_key.endswith("_base"):
+            continue
+
         fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
 
@@ -232,12 +235,6 @@ def _check_section_metric(
 
             if actual_val == 0.0 and expected_val == 0.0:
                 continue
-
-        # В РИМ тег <PriceBase> в итогах сметы необязателен (minOccurs="0"):
-        # если он не выгружен в шапку (0.0), не считаем это ошибкой расхождения
-            if str(lsr.get("method") or "").upper() == "РИМ" and calc_key.endswith("_base") and actual_val == 0.0:
-                continue
-
 
             if abs(actual_val - expected_val) > RUB_TOLERANCE:
                 issues.append(
@@ -260,6 +257,7 @@ def _check_section_metric(
                     )
                 )
     return issues
+
 
 
 @register_rule(code="CALC-03-01", name="Проверка итоговой стоимости материалов по разделу в базисном уровне цен", stage=STAGE, group=GROUP)

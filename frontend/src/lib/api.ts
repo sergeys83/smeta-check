@@ -282,6 +282,32 @@ export const api = {
     window.URL.revokeObjectURL(url);
   },
 
+  /**
+   * POST /api/projects/{id}/protocol-excel — выгрузить Protocol_Audit.xlsx
+   * из уже полученного протокола (без повторного запуска проверок).
+   * Принимает {protocol_all: AuditIssue[]}.
+   */
+  downloadProtocolExcel: async (id: number | string, protocolAll: AuditIssue[]) => {
+    const r = await fetch(`${API_BASE}/api/projects/${id}/protocol-excel`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ protocol_all: protocolAll }),
+    });
+    if (!r.ok) {
+      const err = await r.text().catch(() => r.statusText);
+      throw new Error(err || `Ошибка запроса: ${r.status}`);
+    }
+    const blob = await r.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "Protocol_Audit.xlsx";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+  },
+
   // ---- Справочники ----
 
   /** GET /api/dictionaries/fsnb/lookup — поиск кода расценки/ресурса в ФСНБ-2022/2020. */

@@ -364,40 +364,49 @@ def _extract_section_totals(sec_node: etree._Element) -> dict:
         "tc_equip_cur": _pair_val(("EquipmentTC", "TCEquipment"), "current"),
     }
 
-
 def _extract_item_totals(item: etree._Element) -> tuple[float, float]:
-    """Извлекает (total_base, total_cur) для позиции ЛСР (с учетом структуры БИМ и РИМ)."""
-    base_nodes = item.xpath("./*[local-name()='Totals']/*[local-name()='Base']")
-    cur_nodes = item.xpath("./*[local-name()='Totals']/*[local-name()='Current']")
-    base_node = base_nodes[0] if base_nodes else None
-    cur_node = cur_nodes[0] if cur_nodes else None
+    """Извлекает (total_base, total_cur) для позиции ЛСР (с учетом структуры БИМ и РИМ 3.01)."""
+    base_node = _find_first(item, "./*[local-name()='Totals']/*[local-name()='Base']")
+    cur_node = _find_first(item, "./*[local-name()='Totals']/*[local-name()='Current']")
+    cost_base = _find_first(item, "./*[local-name()='Cost']/*[local-name()='Totals']/*[local-name()='Base']")
+    cost_cur = _find_first(item, "./*[local-name()='Cost']/*[local-name()='Totals']/*[local-name()='Current']")
+
+    ovh_base = _flt(_txt(item, "./*[local-name()='Overheads']/*[local-name()='PriceBase']"))
+    prof_base = _flt(_txt(item, "./*[local-name()='Profits']/*[local-name()='PriceBase']"))
+    ovh_cur = _flt(_txt(item, "./*[local-name()='Overheads']/*[local-name()='PriceCur']"))
+    prof_cur = _flt(_txt(item, "./*[local-name()='Profits']/*[local-name()='PriceCur']"))
 
     total_base = 0.0
-    if base_node is not None:
-        if base_node.text and base_node.text.strip():
-            total_base = _flt(base_node.text)
-        else:
-            direct = _flt(_txt(base_node, "./*[local-name()='Direct']"))
-            ovh = _flt(_txt(item, "./*[local-name()='Overheads']/*[local-name()='PriceBase']"))
-            prof = _flt(_txt(item, "./*[local-name()='Profits']/*[local-name()='PriceBase']"))
-            total_base = round(direct + ovh + prof, 2)
+    if base_node is not None and base_node.text and base_node.text.strip():
+        total_base = _flt(base_node.text)
+    else:
+        b_src = base_node if base_node is not None else cost_base
+        if b_src is not None:
+            direct_b = _flt(_txt(b_src, "./*[local-name()='Direct']"))
+            if direct_b == 0.0:
+                direct_b = (
+                    _flt(_txt(b_src, "./*[local-name()='WorkersSalary']"))
+                    + _flt(_txt(b_src, "./*[local-name()='MachinistSalary']"))
+                    + _flt(_txt(b_src, "./*[local-name()='Machines']"))
+                    + _flt(_txt(b_src, "./*[local-name()='Materials']"))
+                )
+            total_base = round(direct_b + ovh_base + prof_base, 2)
 
     total_cur = 0.0
-    if cur_node is not None:
-        if cur_node.text and cur_node.text.strip():
-            total_cur = _flt(cur_node.text)
-        else:
-            direct_cur = _flt(_txt(cur_node, "./*[local-name()='Direct']"))
-            if direct_cur == 0.0:
-                direct_cur = (
-                    _flt(_txt(cur_node, "./*[local-name()='WorkersSalary']"))
-                    + _flt(_txt(cur_node, "./*[local-name()='MachinistSalary']"))
-                    + _flt(_txt(cur_node, "./*[local-name()='Machines']"))
-                    + _flt(_txt(cur_node, "./*[local-name()='Materials']"))
+    if cur_node is not None and cur_node.text and cur_node.text.strip():
+        total_cur = _flt(cur_node.text)
+    else:
+        c_src = cur_node if cur_node is not None else cost_cur
+        if c_src is not None:
+            direct_c = _flt(_txt(c_src, "./*[local-name()='Direct']"))
+            if direct_c == 0.0:
+                direct_c = (
+                    _flt(_txt(c_src, "./*[local-name()='WorkersSalary']"))
+                    + _flt(_txt(c_src, "./*[local-name()='MachinistSalary']"))
+                    + _flt(_txt(c_src, "./*[local-name()='Machines']"))
+                    + _flt(_txt(c_src, "./*[local-name()='Materials']"))
                 )
-            ovh_cur = _flt(_txt(item, "./*[local-name()='Overheads']/*[local-name()='PriceCur']"))
-            prof_cur = _flt(_txt(item, "./*[local-name()='Profits']/*[local-name()='PriceCur']"))
-            total_cur = round(direct_cur + ovh_cur + prof_cur, 2)
+            total_cur = round(direct_c + ovh_cur + prof_cur, 2)
 
     return total_base, total_cur
 
@@ -446,7 +455,12 @@ def _parse_lsr_item(
             nr_info = {
                 "code": _txt(ovh_node, "./*[local-name()='Code']") or _txt(ovh_node, "./*[local-name()='Reason']"),
                 "name": _txt(ovh_node, "./*[local-name()='Name']"),
-                "rate": _flt(_txt(ovh_node, "./*[local-name()='Value']") or _txt(ovh_node, "./*[local-name()='Percent']")),
+                "rate": _flt(
+                    _txt(ovh_node, "./*[local-name()='ValueTotal']")
+                    or _txt(ovh_node, "./*[local-name()='Value']")
+                    or _txt(ovh_node, "./*[local-name()='Percent']")
+                ),
+                "base_rate": _flt(_txt(ovh_node, "./*[local-name()='Value']") or _txt(ovh_node, "./*[local-name()='Percent']")),
                 "value_base": _flt(_txt(ovh_node, "./*[local-name()='PriceBase']")),
                 "value_cur": _flt(_txt(ovh_node, "./*[local-name()='PriceCur']")),
             }
@@ -456,17 +470,23 @@ def _parse_lsr_item(
             sp_info = {
                 "code": _txt(prf_node, "./*[local-name()='Code']") or _txt(prf_node, "./*[local-name()='Reason']"),
                 "name": _txt(prf_node, "./*[local-name()='Name']"),
-                "rate": _flt(_txt(prf_node, "./*[local-name()='Value']") or _txt(prf_node, "./*[local-name()='Percent']")),
+                "rate": _flt(
+                    _txt(prf_node, "./*[local-name()='ValueTotal']")
+                    or _txt(prf_node, "./*[local-name()='Value']")
+                    or _txt(prf_node, "./*[local-name()='Percent']")
+                ),
+                "base_rate": _flt(_txt(prf_node, "./*[local-name()='Value']") or _txt(prf_node, "./*[local-name()='Percent']")),
                 "value_base": _flt(_txt(prf_node, "./*[local-name()='PriceBase']")),
                 "value_cur": _flt(_txt(prf_node, "./*[local-name()='PriceCur']")),
             }
 
         sub_resources = []
-        res_xpath = (
-            "./*[local-name()='ResourcesInternal']/* | "
-            "./*[local-name()='Resources']/*"
+        res_nodes = (
+            cost.xpath("./*[local-name()='ResourcesInternal']/*")
+            + cost.xpath("./*[local-name()='Resources']/*")
+            + item.xpath("./*[local-name()='Resources']/*")
         )
-        for sub_res in item.xpath(res_xpath):
+        for sub_res in res_nodes:
             sr_tag = etree.QName(sub_res).localname
             if sr_tag not in ("Worker", "Machine", "Material", "Equipment", "Transport"):
                 continue
@@ -477,7 +497,14 @@ def _parse_lsr_item(
                 if sr_pref and sr_code and not sr_code.startswith(sr_pref)
                 else (sr_code or sr_pref)
             )
-            is_unacc = sub_res.getparent() is not None and etree.QName(sub_res.getparent()).localname == "Resources"
+            parent_el = sub_res.getparent()
+            parent_tag = etree.QName(parent_el).localname if parent_el is not None else ""
+            grandparent_el = parent_el.getparent() if parent_el is not None else None
+            grandparent_tag = etree.QName(grandparent_el).localname if grandparent_el is not None else ""
+
+            is_unacc = parent_tag == "Resources"
+            is_refined_override = is_unacc and grandparent_tag == "Item"
+
             sub_resources.append({
                 "res_type": sr_tag,
                 "code": sr_full,
@@ -489,13 +516,22 @@ def _parse_lsr_item(
                 "total_base": _flt(_txt(sub_res, "./*[local-name()='PriceTotalBase']")),
                 "total_cur": _flt(_txt(sub_res, "./*[local-name()='PriceTotalCur']")),
                 "is_unaccounted": is_unacc,
+                "is_refined_override": is_refined_override,
                 "linked_item_num": _txt(sub_res, "./*[local-name()='LinkResource']/*[local-name()='Num']"),
             })
+
 
         pu_base = _find_first(per_unit, "./*[local-name()='Base']") or per_unit
         pu_nat = _find_first(per_unit, "./*[local-name()='Natural']") or per_unit
         totals_base = _find_first(cost, "./*[local-name()='Totals']/*[local-name()='Base']") or base_node
         totals_cur = _find_first(cost, "./*[local-name()='Totals']/*[local-name()='Current']") or cur_node
+        totals_nat = _find_first(cost, "./*[local-name()='Totals']/*[local-name()='Natural']")
+
+        qty_val = _flt(_txt(cost, "./*[local-name()='QuantityTotal']") or _txt(cost, "./*[local-name()='Quantity']"))
+        unit_zt_val = _flt(_txt(pu_nat, "./*[local-name()='LaborCosts']"))
+        unit_ztm_val = _flt(_txt(pu_nat, "./*[local-name()='MachinistLaborCosts']") or _txt(pu_nat, "./*[local-name()='MachinistsLaborCosts']"))
+        zt_val = _flt(_txt(totals_nat, "./*[local-name()='LaborCosts']")) or round(unit_zt_val * qty_val, 4)
+        ztm_val = _flt(_txt(totals_nat, "./*[local-name()='MachinistLaborCosts']")) or round(unit_ztm_val * qty_val, 4)
 
         return {
             "num": _txt(cost, "./*[local-name()='Num']", str(idx)),
@@ -505,14 +541,16 @@ def _parse_lsr_item(
             "code": f"{prefix} {code}".strip(),
             "name": _txt(cost, "./*[local-name()='Name']"),
             "unit": _txt(cost, "./*[local-name()='Unit']"),
-            "qty": _flt(_txt(cost, "./*[local-name()='QuantityTotal']") or _txt(cost, "./*[local-name()='Quantity']")),
+            "qty": qty_val,
             "unit_pz": _flt(_txt(pu_base, "./*[local-name()='Direct']")),
             "unit_ot": _flt(_txt(pu_base, "./*[local-name()='WorkersSalary']")),
             "unit_otm": _flt(_txt(pu_base, "./*[local-name()='MachinistSalary']") or _txt(pu_base, "./*[local-name()='MachinistsSalary']")),
             "unit_em": _flt(_txt(pu_base, "./*[local-name()='Machines']")),
             "unit_mat": _flt(_txt(pu_base, "./*[local-name()='Materials']")),
-            "unit_zt": _flt(_txt(pu_nat, "./*[local-name()='LaborCosts']")),
-            "unit_ztm": _flt(_txt(pu_nat, "./*[local-name()='MachinistLaborCosts']") or _txt(pu_nat, "./*[local-name()='MachinistsLaborCosts']")),
+            "unit_zt": unit_zt_val,
+            "unit_ztm": unit_ztm_val,
+            "zt": zt_val,
+            "ztm": ztm_val,
             "direct_base": _flt(_txt(totals_base, "./*[local-name()='Direct']")),
             "direct_cur": _flt(_txt(totals_cur, "./*[local-name()='Direct']")),
             "ot_base": _flt(_txt(totals_base, "./*[local-name()='WorkersSalary']")),
@@ -538,6 +576,8 @@ def _parse_lsr_item(
             "is_work": True,
             "resources": sub_resources,
         }
+
+
 
    
     res_node = None
@@ -668,7 +708,10 @@ def _extract_construction_and_object(root: etree._Element, doc_type: str) -> tup
 
 def _extract_common_header_meta(root: etree._Element) -> dict:
     """Извлекает общие реквизиты документа для проверок BASE-08-01..BASE-08-17."""
-    schema_version = _txt(root, ".//*[local-name()='Meta']/*[local-name()='File']/*[local-name()='SchemaVersion']")
+    schema_version = (
+        _txt(root, ".//*[local-name()='Meta']/*[local-name()='File']/*[local-name()='SchemaVersion']")
+        or _txt(root, ".//*[local-name()='Meta']/*[local-name()='File']/*[local-name()='Version']")
+    )
     region_code = (
         _txt(root, ".//*[local-name()='Region']/*[local-name()='RegionCode']")
         or _txt(root, ".//*[local-name()='RegionCode']")
@@ -688,10 +731,12 @@ def _extract_common_header_meta(root: etree._Element) -> dict:
     object_type = (
         _txt(root, ".//*[local-name()='Object']/*[local-name()='Type']")
         or _txt(root, ".//*[local-name()='ObjectType']")
+        or _txt(root, ".//*[local-name()='IndexObjectType']")
         or _txt(root, ".//*[local-name()='ConstructionType']")
     )
     territory_type = (
         _txt(root, ".//*[local-name()='TerritoryType']")
+        or _txt(root, ".//*[local-name()='ТerritoryТype']")
         or _txt(root, ".//*[local-name()='Territory']")
         or _txt(root, ".//*[local-name()='Region']/*[local-name()='Territory']")
     )
@@ -716,6 +761,8 @@ def _extract_common_header_meta(root: etree._Element) -> dict:
         "territory_type": territory_type,
         "signatories": signatories,
     }
+
+
 
 
 def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
@@ -769,6 +816,11 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
 
         cur_year = _txt(root, ".//*[local-name()='PriceLevelCur']/*[local-name()='Year']")
         base_year = _txt(root, ".//*[local-name()='PriceLevelBase']/*[local-name()='Year']")
+
+        base_price_date = (
+                _extract_tdate(_find_first(root, ".//*[local-name()='PriceLevelBase']/*[local-name()='Date']"))
+                or _extract_tdate(_find_first(root, ".//*[local-name()='PriceLevelBase']"))
+        )
 
         cur_quarter = _txt(root, ".//*[local-name()='PriceLevelCur']/*[local-name()='Quarter']")
         cur_date = _extract_tdate(_find_first(root, ".//*[local-name()='PriceLevelCur']/*[local-name()='Date']"))
@@ -845,6 +897,8 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
             "sections": sections,
             "items": items,
             "base_year": base_year,
+            "base_price_year": base_year,
+            "base_price_date": base_price_date,
         }
 
     # 2. ВЕДОМОСТЬ ОБЪЕМОВ РАБОТ (ВОР)

@@ -9,14 +9,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Body, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from loguru import logger
 
 from app.core.config import settings
 from app.parsers.package_parser import parse_uploaded_package
-from app.validators.engine import run_package_audit, export_issues_to_excel
+from app.validators.engine import AuditIssue, run_package_audit, export_issues_to_excel
 
 router = APIRouter()
 
@@ -360,6 +360,35 @@ async def audit_project_excel(
     excel_stream = await asyncio.to_thread(
         _run_audit_excel_sync, project_id, rules, is_reexamination
     )
+    return StreamingResponse(
+        excel_stream,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="Protocol_Audit.xlsx"'},
+    )
+
+
+@router.post(
+    "/{project_id}/protocol-excel",
+    summary="Выгрузить Protocol_Audit.xlsx из переданного протокола (без запуска проверок)",
+)
+async def protocol_excel_from_issues(
+    project_id: int,
+    payload: dict = Body(...),
+):
+    """Принимает JSON {protocol_all: [...]} (или просто список issues) и заполняет
+    шаблон Protocol_Audit.xlsx без повторного запуска проверок. Используется
+    кнопкой «Excel-протокол», когда протокол уже получен кнопкой «Проверить»."""
+    con = _conn()
+    try:
+        _get_project_or_404(con, project_id)
+    finally:
+        con.close()
+    raw_issues = payload.get("protocol_all") if isinstance(payload, dict) else payload
+    if not isinstance(raw_issues, list):
+        raise HTTPException(status_code=422, detail="Ожидается {protocol_all: [...]} или список issues")
+    issues = [AuditIssue(**{k: v for k, v in (it or {}).items() if k in AuditIssue.model_fields})
+              for it in raw_issues]
+    excel_stream = await asyncio.to_thread(export_issues_to_excel, issues)
     return StreamingResponse(
         excel_stream,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

@@ -43,6 +43,7 @@ def _compare_osr_cost(package: dict, cost_key: str, cost_label: str, rule_code: 
                         smeta_num=osr.get("full_num", ""),
                         position=str(item.get("num", "")),
                         check_name=GROUP,
+                        stage=STAGE,
                         description=(
                             f"{cost_label} в позиции ({item.get('num', '')}) ОСР ({osr_clean}) "
                             f"в текущем уровне цен не соответствует показателю в ЛСР ({lsr_clean})."

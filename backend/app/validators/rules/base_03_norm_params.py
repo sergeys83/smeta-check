@@ -6,6 +6,7 @@ from app.validators.rules.snb_helpers import (
     flt,
     norm_text,
     norm_unit,
+    normalize_resource_code,
     split_prefix_and_code,
     detect_base_year,
     lookup_norm_for_item,
@@ -18,7 +19,6 @@ GROUP = "Проверка параметров сметных нормативо
 PRICE_TOLERANCE = 0.02
 QTY_REL_TOLERANCE = 1e-4
 
-# Коды общих трудозатрат (1 - рабочие, 2 - машинисты) в смете РИМ передаются в шапке <PerUnit>, а не в <ResourcesInternal>
 AGGREGATE_LABOR_CODES = {"1", "1.1", "2", "2.1"}
 
 
@@ -44,8 +44,7 @@ def _qty_differs(actual: float, expected: float) -> bool:
 def _clean_subres_code(res: dict) -> str:
     raw = str(res.get("raw_code") or res.get("code") or "").strip()
     _, clean = split_prefix_and_code(raw)
-    return clean
-
+    return normalize_resource_code(clean)
 
 @register_rule(
     code="BASE-03-01",
@@ -59,23 +58,32 @@ def base_03_01_open_positions_xml(package: dict, ctx: dict) -> List[AuditIssue]:
     for lsr in package.get("ЛСР", []):
         lsr_fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or lsr_fn
+        items = lsr.get("items", [])
 
-        for item in lsr.get("items", []):
+        for idx, item in enumerate(items):
+            if not item.get("is_work", True):
+                continue
             pos = str(item.get("num", ""))
             code = str(item.get("code") or "").strip()
             resources = item.get("resources") or []
 
-            has_open_res = any(
-                bool(
-                    r.get("is_open")
-                    or r.get("is_unaccounted")
-                    or re.match(r"^\d{2}\.\d+\.\d{2}\.\d{2}$", _clean_subres_code(r))
-                )
-                for r in resources
+            ksr_group_res = [
+                r for r in resources
+                if not r.get("is_refined_override")
+                and re.match(r"^\d{2}\.\d+\.\d{2}\.\d{2}$", _clean_subres_code(r))
+            ]
+            refined_res = [r for r in resources if r.get("is_refined_override")]
+            next_is_tc = (
+                idx + 1 < len(items)
+                and not items[idx + 1].get("is_work", True)
+                and str(items[idx + 1].get("code") or "").strip().upper().startswith(("ТЦ_", "ФСБЦ", "ФССЦ"))
             )
-            xml_marked_open = bool(item.get("is_open"))
 
-            if has_open_res and not xml_marked_open:
+            has_ksr_group = len(ksr_group_res) > 0
+            has_refined = len(refined_res) > 0 or next_is_tc
+
+            active_ksr = [r for r in ksr_group_res if flt(r.get("qty_per_unit") or r.get("norm_qty")) > 0]
+            if active_ksr and not has_refined:
                 issues.append(
                     AuditIssue(
                         rule_code="BASE-03-01",
@@ -87,11 +95,11 @@ def base_03_01_open_positions_xml(package: dict, ctx: dict) -> List[AuditIssue]:
                         position=pos,
                         check_name='Некорректное определение "открытых" позиций норматива в структуре xml-файла',
                         description=(
-                            f"Позиция {pos} ({code}) содержит неучтенные/открытые ресурсы по группе КСР, "
-                            f"но в структуре XML-файла не помечена как «открытая»."
+                            f"Открытая позиция {pos} ({code}) в ЛСР ({lsr_num}) содержит неучтенный ресурс "
+                            f"по группе КСР ({_clean_subres_code(active_ksr[0])}), но к ней не привязан уточняющий ресурс."
                         ),
-                        expected="Признак открытой позиции в XML",
-                        actual="Позиция оформлена как закрытая",
+                        expected="Привязка уточняющего ресурса (ФСБЦ / ТЦ) к открытой позиции",
+                        actual="Уточняющий ресурс не привязан",
                         severity="Ошибка",
                     )
                 )
@@ -99,7 +107,7 @@ def base_03_01_open_positions_xml(package: dict, ctx: dict) -> List[AuditIssue]:
             db_norm = lookup_norm_for_item(lsr, item)
             if db_norm is not None:
                 db_is_open = any(int(r.get("is_abstract") or 0) == 1 for r in (db_norm.get("resources") or []))
-                if db_is_open != (xml_marked_open or has_open_res):
+                if db_is_open != has_ksr_group:
                     issues.append(
                         AuditIssue(
                             rule_code="BASE-03-01",
@@ -115,11 +123,13 @@ def base_03_01_open_positions_xml(package: dict, ctx: dict) -> List[AuditIssue]:
                                 f"не соответствует эталонной базе ФСНБ."
                             ),
                             expected="Открытая" if db_is_open else "Закрытая",
-                            actual="Открытая" if (xml_marked_open or has_open_res) else "Закрытая",
+                            actual="Открытая" if has_ksr_group else "Закрытая",
                             severity="Ошибка",
                         )
                     )
     return issues
+
+
 @register_rule(
     code="BASE-03-02",
     name="Некорректный состав ресурсов норматива",
@@ -133,18 +143,23 @@ def base_03_02_resource_composition(package: dict, ctx: dict) -> List[AuditIssue
         if not db_res_list:
             continue
 
-        lsr_fn = lsr.get("filename", "")
-        lsr_num = lsr.get("full_num") or lsr.get("short_num") or lsr_fn
-        pos = str(item.get("num", ""))
-        code = str(item.get("code") or "").strip()
-
+        method = str(lsr.get("method") or "").upper()
         xml_res_codes = {
             _clean_subres_code(r)
             for r in (item.get("resources") or [])
             if _clean_subres_code(r)
         }
+        # В БИМ 3.01 учтенные ресурсы единичной расценки в <ResourcesInternal> не выгружаются (кроме ПНР)
+        if method == "БИМ" and not xml_res_codes:
+            continue
+
+        lsr_fn = lsr.get("filename", "")
+        lsr_num = lsr.get("full_num") or lsr.get("short_num") or lsr_fn
+        pos = str(item.get("num", ""))
+        code = str(item.get("code") or "").strip()
+
         db_res_codes = {
-            str(r.get("res_code") or "").strip()
+            normalize_resource_code(r.get("res_code"))
             for r in db_res_list
             if str(r.get("res_code") or "").strip()
             and str(r.get("res_code") or "").strip() not in AGGREGATE_LABOR_CODES
@@ -173,6 +188,7 @@ def base_03_02_resource_composition(package: dict, ctx: dict) -> List[AuditIssue
                 )
             )
     return issues
+
 
 
 def _check_unit_metric(
@@ -319,7 +335,7 @@ def base_03_08_resource_exclusion(package: dict, ctx: dict) -> List[AuditIssue]:
     issues: List[AuditIssue] = []
     for lsr, item, db_norm in _iter_matched_norms(package):
         db_res_map: Dict[str, dict] = {
-            str(r.get("res_code") or "").strip(): r
+            normalize_resource_code(r.get("res_code")): r
             for r in (db_norm.get("resources") or [])
             if str(r.get("res_code") or "").strip()
         }
@@ -414,9 +430,9 @@ def base_03_10_resource_consumption(package: dict, ctx: dict) -> List[AuditIssue
     issues: List[AuditIssue] = []
     for lsr, item, db_norm in _iter_matched_norms(package):
         db_res_map = {
-            str(r.get("res_code") or "").strip(): r
+            normalize_resource_code(r.get("res_code")): r
             for r in (db_norm.get("resources") or [])
-            if str(r.get("res_code") or "").strip()
+            if str(r.get("res_code") or "").strip() and int(r.get("is_abstract") or 0) == 0
         }
         if not db_res_map:
             continue
@@ -427,6 +443,8 @@ def base_03_10_resource_consumption(package: dict, ctx: dict) -> List[AuditIssue
         code = str(item.get("code") or "").strip()
 
         for res in item.get("resources") or []:
+            if res.get("is_unaccounted") or res.get("is_refined_override"):
+                continue
             r_code = _clean_subres_code(res)
             db_res = db_res_map.get(r_code)
             if not db_res or db_res.get("quantity") in (None, ""):
@@ -434,7 +452,7 @@ def base_03_10_resource_consumption(package: dict, ctx: dict) -> List[AuditIssue
 
             exp_qty = flt(db_res["quantity"])
             act_qty = flt(res.get("base_qty_per_unit") or res.get("qty_per_unit") or res.get("norm_qty"))
-            if exp_qty == 0.0 and act_qty == 0.0:
+            if exp_qty == 0.0:
                 continue
 
             if _qty_differs(act_qty, exp_qty):
@@ -458,6 +476,7 @@ def base_03_10_resource_consumption(package: dict, ctx: dict) -> List[AuditIssue
                     )
                 )
     return issues
+
 
 
 @register_rule(

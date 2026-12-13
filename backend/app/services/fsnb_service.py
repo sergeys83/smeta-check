@@ -210,10 +210,16 @@ def init_fsnb_db() -> None:
                 price_base REAL DEFAULT 0.0,
                 opt_cost REAL DEFAULT 0.0,
                 salary_mach REAL DEFAULT 0.0,
+                labour_mach REAL DEFAULT 0.0,
+                driver_code TEXT DEFAULT '',
+                machinist_grade REAL DEFAULT 0.0,
                 FOREIGN KEY (source_id) REFERENCES fsnb_sources(id) ON DELETE CASCADE
             );
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_fsbc_code_supp ON fsbc_prices(code, supplement);")
+        _ensure_column(conn, "fsbc_prices", "labour_mach", "REAL DEFAULT 0.0")
+        _ensure_column(conn, "fsbc_prices", "driver_code", "TEXT DEFAULT ''")
+        _ensure_column(conn, "fsbc_prices", "machinist_grade", "REAL DEFAULT 0.0")
 
 
 def _flt(val: str | None) -> float:
@@ -302,6 +308,9 @@ def _parse_fsbc_xml(
             price_base = 0.0
             opt_cost = 0.0
             salary_mach = 0.0
+            labour_mach = 0.0
+            driver_code = ""
+            machinist_grade = 0.0
 
             if price_node is not None:
                 if "Cost" in price_node.attrib:
@@ -311,6 +320,9 @@ def _parse_fsbc_xml(
                     salary_mach = _flt(price_node.get("SalaryMach"))
                     without_sal = _flt(price_node.get("PriceCostWithoutSalary"))
                     price_base = round(salary_mach + without_sal, 2)
+                    labour_mach = _flt(price_node.get("LabourMach"))
+                    driver_code = (price_node.get("DriverCode") or "").strip()
+                    machinist_grade = _flt(price_node.get("MachinistCategory"))
 
             if code and name:
                 batch.append((
@@ -323,13 +335,16 @@ def _parse_fsbc_xml(
                     price_base,
                     opt_cost,
                     salary_mach,
+                    labour_mach,
+                    driver_code,
+                    machinist_grade,
                 ))
                 if len(batch) >= 5000:
                     conn.executemany(
                         """
                         INSERT INTO fsbc_prices
-                        (source_id, supplement, category, code, name, unit, price_base, opt_cost, salary_mach)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        (source_id, supplement, category, code, name, unit, price_base, opt_cost, salary_mach, labour_mach, driver_code, machinist_grade)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         batch,
                     )
@@ -344,8 +359,8 @@ def _parse_fsbc_xml(
         conn.executemany(
             """
             INSERT INTO fsbc_prices
-            (source_id, supplement, category, code, name, unit, price_base, opt_cost, salary_mach)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (source_id, supplement, category, code, name, unit, price_base, opt_cost, salary_mach, labour_mach, driver_code, machinist_grade)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             batch,
         )
@@ -644,29 +659,38 @@ def save_uploaded_fsnb_xml(supplement: str, filename: str, data: bytes) -> Path:
     target.write_bytes(data)
     return target
 
+def _norm_prefix_key(p: str | None) -> str:
+    return (p or "").strip().upper()
+
+
 @lru_cache(maxsize=16384)
 def find_norm(
     code: str,
     code_prefix: str | None = None,
     supplement: str | None = None,
     base_year: str = "2022",
+    prefix: str | None = None,
+    addon: str | None = None,
 ) -> dict[str, Any] | None:
     """Поиск расценки ГЭСН/ФЕР по коду с автовыбором базы 2020 или 2022 и LRU-кэшем."""
     clean_code = code.strip()
-    pref = (code_prefix or "").strip()
-    use_2020 = str(base_year) == "2020" or pref.upper().startswith(("ФЕР", "ФССЦ", "ФСЭМ"))
+    pref_raw = (code_prefix or prefix or "").strip()
+    pref_up = _norm_prefix_key(pref_raw)
+    supp_raw = (supplement or addon or "").strip()
+    use_2020 = str(base_year) == "2020" or pref_up.startswith(("ФЕР", "ФССЦ", "ТЕР", "ТССЦ"))
 
     if use_2020:
         if not DB_2020_PATH.exists():
             return None
         with sqlite3.connect(f"file:{DB_2020_PATH.as_posix()}?mode=ro", uri=True) as conn:
             conn.row_factory = sqlite3.Row
-            query = "SELECT *, prefix AS code_prefix, '2020' AS base_year FROM fsnb_norms WHERE code = ?"
-            params: list[Any] = [clean_code]
-            if pref:
-                query += " AND prefix = ?"
-                params.append(pref)
-            row = conn.execute(query + " LIMIT 1", params).fetchone()
+            rows = conn.execute(
+                "SELECT *, prefix AS code_prefix, '2020' AS base_year FROM fsnb_norms WHERE code = ?",
+                (clean_code,),
+            ).fetchall()
+            if not rows:
+                return None
+            row = next((r for r in rows if _norm_prefix_key(r["prefix"]) == pref_up), None) if pref_up else rows[0]
             if not row:
                 return None
             norm_dict = dict(row)
@@ -683,22 +707,25 @@ def find_norm(
             norm_dict["resources"] = [dict(r) for r in res_rows]
             return norm_dict
 
-
     if not DB_PATH.exists():
         return None
     with sqlite3.connect(f"file:{DB_PATH.as_posix()}?mode=ro", uri=True) as conn:
         conn.row_factory = sqlite3.Row
-        query = "SELECT *, '2022' AS base_year FROM fsnb_norms WHERE code = ?"
-        params = [clean_code]
-        if pref:
-            query += " AND code_prefix = ?"
-            params.append(pref)
-        if supplement:
-            query += " AND supplement = ?"
-            params.append(supplement.strip())
-        query += " ORDER BY supplement DESC LIMIT 1"
+        rows = conn.execute(
+            "SELECT *, '2022' AS base_year FROM fsnb_norms WHERE code = ? ORDER BY CAST(supplement AS INTEGER) DESC, supplement DESC",
+            (clean_code,),
+        ).fetchall()
+        if not rows:
+            return None
 
-        row = conn.execute(query, params).fetchone()
+        filtered = [r for r in rows if not pref_up or _norm_prefix_key(r["code_prefix"]) == pref_up]
+        if not filtered:
+            return None
+        if supp_raw:
+            supp_matches = [r for r in filtered if str(r["supplement"]).strip() == supp_raw]
+            row = supp_matches[0] if supp_matches else None
+        else:
+            row = filtered[0]
         if not row:
             return None
 
@@ -720,9 +747,12 @@ def find_resource(
     code: str,
     supplement: str | None = None,
     base_year: str = "2022",
+    prefix: str | None = None,
+    addon: str | None = None,
 ) -> dict[str, Any] | None:
     """Поиск ресурса ФСБЦ (2022) или ФССЦ/ФСЭМ (2020) по коду с LRU-кэшем."""
     clean_code = code.strip()
+    supp_raw = (supplement or addon or "").strip()
     if str(base_year) == "2020":
         if not DB_2020_PATH.exists():
             return None
@@ -738,14 +768,14 @@ def find_resource(
         return None
     with sqlite3.connect(f"file:{DB_PATH.as_posix()}?mode=ro", uri=True) as conn:
         conn.row_factory = sqlite3.Row
-        if supplement:
+        if supp_raw:
             row = conn.execute(
                 "SELECT *, '2022' AS base_year FROM fsbc_prices WHERE code = ? AND supplement = ? LIMIT 1",
-                (clean_code, supplement.strip()),
+                (clean_code, supp_raw),
             ).fetchone()
         else:
             row = conn.execute(
-                "SELECT *, '2022' AS base_year FROM fsbc_prices WHERE code = ? ORDER BY supplement DESC LIMIT 1",
+                "SELECT *, '2022' AS base_year FROM fsbc_prices WHERE code = ? ORDER BY CAST(supplement AS INTEGER) DESC, supplement DESC LIMIT 1",
                 (clean_code,),
             ).fetchone()
         return dict(row) if row else None

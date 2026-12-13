@@ -15,7 +15,6 @@ WORK_PREFIXES = (
 
 RES_PREFIXES = ("ФСБЦ", "ФСЭМ", "ФССЦ", "ТСЭМ", "ТССЦ")
 
-# Соответствие номеров приказов Минстроя к ФСНБ-2022 номерам дополнений
 ORDER_TO_ADDON_2022 = {
     "905/пр": "1", "1070/пр": "2", "1133/пр": "3", "91/пр": "4",
     "344/пр": "5", "556/пр": "6", "777/пр": "7", "928/пр": "8",
@@ -24,120 +23,156 @@ ORDER_TO_ADDON_2022 = {
     "610/пр": "17", "110/пр": "18", "310/пр": "19", "727/пр": "20",
 }
 
+PNR_LEGACY_TO_CANONICAL = {
+    "10-1-1": "3-100-01",
+    "10-1-2": "3-100-02",
+    "10-1-3": "3-100-03",
+    "10-3-1": "3-200-01",
+    "10-3-2": "3-200-02",
+    "10-3-3": "3-200-03",
+    "10-2-1": "3-300-01",
+    "10-3-0": "3-300-01",
+}
 
+def normalize_resource_code(code: Optional[str]) -> str:
+    """
+    Приводит шифры персонала ПНР из формата ГРАНД-Сметы / ФЕР-2020 (1-6-0, 10-3-3)
+    к каноническому формату ФСНБ (2-100-06, 3-200-03) для корректного сопоставления с БД.
+    """
+    c = str(code or "").strip()
+    if not c:
+        return ""
+    if c in PNR_LEGACY_TO_CANONICAL:
+        return PNR_LEGACY_TO_CANONICAL[c]
+    m_grade = re.match(r"^1-(\d)-0$", c)
+    if m_grade:
+        return f"2-100-0{m_grade.group(1)}"
+    return c
 
 def flt(val) -> float:
     if val is None or val == "":
         return 0.0
     try:
-        return float(str(val).strip().replace(" ", "").replace("\xa0", "").replace(",", "."))
-    except ValueError:
+        return float(str(val).replace(",", ".").replace(" ", "").strip())
+    except (ValueError, TypeError):
         return 0.0
 
-
 def norm_text(s: Optional[str]) -> str:
-    return re.sub(r"\s+", " ", str(s or "").lower().replace("\xa0", " ").replace("ё", "е")).strip()
-
+    if not s:
+        return ""
+    text = str(s).lower().replace("ё", "е")
+    text = re.sub(r"[«»\"'()\[\],;:—–\-]", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
 
 def norm_unit(u: Optional[str]) -> str:
-    return norm_text(u).rstrip(".")
+    if not u:
+        return ""
+    s = str(u).lower().replace("ё", "е").replace(".", "").replace(" ", "").strip()
+    s = s.replace("м2", "м²").replace("м3", "м³")
+    return s
 
-
-def normalize_code_format(code: str) -> str:
-    """Приводит пробелы в хвосте шифра КСР/ФСБЦ к дефису: '08.3.11.01 1100' -> '08.3.11.01-1100'."""
-    c = re.sub(r"\s+", " ", code.strip())
-    # Если после 4-х групп цифр через точку идет пробел и номер позиции (напр. 08.3.11.01 1100)
-    c = re.sub(r"^(\d{2}\.\d+\.\d{2}\.\d{2})\s+(\d+)$", r"\1-\2", c)
-    return c
-
-
-def split_prefix_and_code(raw_code: str) -> Tuple[Optional[str], str]:
-    c = raw_code.strip()
-    if not c:
-        return None, ""
-    m = re.match(
-        r"^(ГЭСНмр|ГЭСНп|ГЭСНм|ГЭСНр|ГЭСН|ФЕРмр|ФЕРп|ФЕРм|ФЕРр|ФЕР|ФСБЦ|ФСЭМ|ФССЦпг|ФССЦ|ТССЦпг|ТСЭМ|ТССЦ)[\s\-_:]+(.+)$",
-        c,
-        re.IGNORECASE,
-    )
-    if m:
-        return m.group(1), normalize_code_format(m.group(2))
-    return None, normalize_code_format(c)
-
-
-def extract_addon_from_lsr(lsr: dict) -> Optional[str]:
-    """Извлекает номер дополнения ФСНБ-2022 из snb_addon или текста приказов <Legal>."""
-    addon = str(lsr.get("snb_addon") or "").strip()
-    if addon:
-        m = re.search(r"(\d+(?:\.\d+)?)", addon)
-        if m:
-            return m.group(1)
-    legal_text = " ".join(
-        str(lsr.get(k) or "") for k in ("snb_name", "snb_reg_num", "legal_main", "legal_info")
-    )
-    for order_num, add_num in reversed(list(ORDER_TO_ADDON_2022.items())):
-        if order_num.lower() in legal_text.lower():
-            return add_num
-    return None
-
+def split_prefix_and_code(raw_code: str) -> Tuple[str, str]:
+    s = re.sub(r"\s+", " ", str(raw_code or "").strip())
+    if not s:
+        return "", ""
+    up = s.upper()
+    for pref in WORK_PREFIXES:
+        if up.startswith(pref):
+            rest = s[len(pref):].lstrip(" -:")
+            return pref, rest
+    for pref in RES_PREFIXES:
+        if up.startswith(pref):
+            rest = s[len(pref):].lstrip(" -:")
+            return pref, rest
+    parts = s.split(None, 1)
+    if len(parts) == 2 and re.match(r"^[А-ЯA-ZЁ\-]+$", parts[0], re.IGNORECASE):
+        return parts[0].upper(), parts[1].strip()
+    return "", s
 
 def detect_base_year(lsr: dict, prefix: Optional[str] = None) -> str:
-    """Точно определяет редакцию базы ('2020' или '2022') по реквизитам ЛСР и префиксу."""
     snb_type = str(lsr.get("snb_type") or lsr.get("snb_name") or "").upper()
     method = str(lsr.get("method") or "").upper()
-    base_year_meta = str(lsr.get("base_year") or lsr.get("price_level_base_year") or "").strip()
     pref_u = (prefix or "").upper()
 
-    # Явные маркеры ФСНБ-2020 (ФЕР, ФССЦ, ТЕР, метод БИМ)
-    if pref_u.startswith(("ФЕР", "ФССЦ", "ТЕР", "ТССЦ")):
-        return "2020"
-    if "2020" in snb_type or base_year_meta == "2020" or method == "БИМ":
-        return "2020"
-
-    # Явные маркеры ФСНБ-2022 (ГЭСН, ФСБЦ, метод РИМ, год 2022)
     if pref_u.startswith(("ГЭСН", "ФСБЦ")):
         return "2022"
-    if "2022" in snb_type or base_year_meta == "2022" or "РИМ" in method:
+    if pref_u.startswith(("ФЕР", "ФССЦ", "ТЕР", "ТССЦ")):
+        return "2020"
+    if "РИМ" in method or "2022" in snb_type or "1046/ПР" in snb_type:
         return "2022"
-
+    if method == "БИМ" or "2020" in snb_type or "519/ПР" in snb_type:
+        return "2020"
     return "2022"
+
+def detect_addon_2022(lsr: dict) -> Optional[str]:
+    addon_raw = str(lsr.get("snb_addon") or "").lower()
+    if not addon_raw:
+        return None
+    m_num = re.search(r"доп(?:олнение|\.)?\s*№?\s*(\d+)", addon_raw)
+    if m_num:
+        return m_num.group(1)
+    for order_num in reversed(list(ORDER_TO_ADDON_2022.keys())):
+        if order_num in addon_raw:
+            return ORDER_TO_ADDON_2022[order_num]
+    return None
+
 def enrich_norm_from_resources(db_norm: dict) -> dict:
     """
-    Вычисляет нормативные трудозатраты из состава ресурсов расценки в БД:
-    - Код '1' или '1-*' -> unit_zt (затраты труда рабочих)
-    - Код '2' или '2-*' -> unit_ztm (затраты труда машинистов)
+    Вычисляет нормативные трудозатраты из состава ресурсов ФСНБ (ИАС ЦС):
+    - Рабочие (unit_zt): код '1' (итоговый) либо сумма '1-*' (средний разряд) / '2-100-*' (разрядная сетка рабочих)
+    - Машинисты (unit_ztm): код '2'
     """
     res_list = db_norm.get("resources") or []
     if not res_list:
         return db_norm
 
+    seen_res = set()
+    unique_res = []
+    for r in res_list:
+        rc = str(r.get("res_code") or "").strip()
+        if rc and rc not in seen_res:
+            seen_res.add(rc)
+            unique_res.append(r)
+
     if db_norm.get("unit_zt") in (None, "", 0, 0.0):
-        zt_sum = sum(
+        exact_1 = [flt(r.get("quantity")) for r in unique_res if str(r.get("res_code") or "").strip() == "1"]
+        detail_1 = [
             flt(r.get("quantity"))
-            for r in res_list
-            if str(r.get("res_code") or "").strip() == "1"
-            or str(r.get("res_code") or "").strip().startswith("1-")
-        )
+            for r in unique_res
+            if str(r.get("res_code") or "").strip().startswith(("1-", "2-100-"))
+        ]
+        zt_sum = sum(exact_1) if exact_1 else sum(detail_1)
         if zt_sum > 0:
             db_norm["unit_zt"] = zt_sum
 
     if db_norm.get("unit_ztm") in (None, "", 0, 0.0):
-        ztm_sum = sum(
-            flt(r.get("quantity"))
-            for r in res_list
-            if str(r.get("res_code") or "").strip() == "2"
-            or str(r.get("res_code") or "").strip().startswith("2-")
-        )
-        if ztm_sum > 0:
-            db_norm["unit_ztm"] = ztm_sum
+        exact_2 = [flt(r.get("quantity")) for r in unique_res if str(r.get("res_code") or "").strip() == "2"]
+        if exact_2 and sum(exact_2) > 0:
+            db_norm["unit_ztm"] = sum(exact_2)
 
     return db_norm
 
 
+def is_non_norm_item(item: dict) -> bool:
+    if not item.get("is_work", True):
+        return True
+    work_type = str(item.get("work_type") or "").strip().lower()
+    pref = str(item.get("prefix") or "").strip().upper()
+    raw_code = str(item.get("code") or "").strip().upper()
+    if work_type == "перевозка" or item.get("is_transport"):
+        return True
+    if pref in ("ФССЦПГ", "ТССЦПГ", "ПГ", "ПЕРЕВОЗ") or raw_code.startswith(NON_BASE_PREFIXES):
+        return True
+    if not pref and re.match(r"^(?:\d{2}-\d{2}-\d-\d{2}-\d{4}|\d{2}-\d+)$", raw_code):
+        return True
+    return False
+
 def lookup_norm_for_item(lsr: dict, item: dict) -> Optional[dict]:
-    """Ищет расценку в нужной базе (2020 или 2022) и дополнении, с fallback на доступную редакцию."""
+    if is_non_norm_item(item):
+        return None
     raw_code = str(item.get("code") or "").strip()
-    if not raw_code or raw_code.upper().startswith(NON_BASE_PREFIXES):
+    if not raw_code:
         return None
 
     prefix, clean_code = split_prefix_and_code(raw_code)
@@ -145,36 +180,29 @@ def lookup_norm_for_item(lsr: dict, item: dict) -> Optional[dict]:
         return None
 
     base_year = detect_base_year(lsr, prefix)
-    supplement = extract_addon_from_lsr(lsr) if base_year == "2022" else None
+    addon = detect_addon_2022(lsr) if base_year == "2022" else None
 
-    db_norm = find_norm(clean_code, code_prefix=prefix, supplement=supplement, base_year=base_year)
-    if db_norm is None and prefix:
-        db_norm = find_norm(clean_code, code_prefix=None, supplement=supplement, base_year=base_year)
-    # Если в БД загружено другое дополнение ФСНБ-2022, пробуем найти в последнем доступном
-    if db_norm is None and supplement:
-        db_norm = find_norm(clean_code, code_prefix=prefix, supplement=None, base_year=base_year)
-        if db_norm is None and prefix:
-            db_norm = find_norm(clean_code, code_prefix=None, supplement=None, base_year=base_year)
-
-    if db_norm is not None:
-        enrich_norm_from_resources(db_norm)
-    return db_norm
-
+    res = find_norm(clean_code, base_year=base_year, prefix=prefix or None, addon=addon)
+    if not res and addon:
+        res = find_norm(clean_code, base_year=base_year, prefix=prefix or None, addon=None)
+    if not res and prefix:
+        res = find_norm(clean_code, base_year=base_year, prefix=None, addon=None)
+    return enrich_norm_from_resources(res) if res else None
 
 def lookup_resource_for_code(lsr: dict, raw_code: str) -> Optional[dict]:
-    """Ищет ресурс (ФСБЦ/ФССЦ/ФСЭМ) в нужной базе с нормализацией пробелов и дефисов."""
-    c = raw_code.strip()
-    if not c or c.upper().startswith(NON_BASE_PREFIXES):
+    code_s = str(raw_code or "").strip()
+    if not code_s or code_s.upper().startswith(NON_BASE_PREFIXES):
         return None
-
-    prefix, clean_code = split_prefix_and_code(c)
+    prefix, clean_code = split_prefix_and_code(code_s)
     if not clean_code:
         return None
-
     base_year = detect_base_year(lsr, prefix)
-    supplement = extract_addon_from_lsr(lsr) if base_year == "2022" else None
-
-    db_res = find_resource(clean_code, supplement=supplement, base_year=base_year)
-    if db_res is None and supplement:
-        db_res = find_resource(clean_code, supplement=None, base_year=base_year)
-    return db_res
+    addon = detect_addon_2022(lsr) if base_year == "2022" else None
+    res = find_resource(clean_code, base_year=base_year, prefix=prefix or None, addon=addon)
+    if not res and addon:
+        res = find_resource(clean_code, base_year=base_year, prefix=prefix or None, addon=None)
+    if not res and prefix:
+        res = find_resource(clean_code, base_year=base_year, prefix=None, addon=None)
+    return res
+# Алиас для обратной совместимости с base_02_code_presence.py и base_03_norm_params.py
+extract_addon_from_lsr = detect_addon_2022

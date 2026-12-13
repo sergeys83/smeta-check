@@ -129,10 +129,28 @@ def _extract_item_indices(node: etree._Element | None) -> tuple[list[dict], dict
     return indices_list, indices_map
 
 
+def _extract_tdate(node: etree._Element | None) -> str:
+    """Извлекает дату из TDate (<Year><Month><Day>) или строкового значения."""
+    if node is None:
+        return ""
+    y = _txt(node, "./*[local-name()='Year']")
+    m = _txt(node, "./*[local-name()='Month']")
+    d = _txt(node, "./*[local-name()='Day']")
+    if y and m and d:
+        return f"{int(d):02d}.{int(m):02d}.{y}"
+    if y and m:
+        return f"{int(m):02d}.{y}"
+    if node.text and node.text.strip():
+        return node.text.strip()
+    return ""
+
+
 def _extract_lsr_costs(root: etree._Element) -> dict:
-    """Извлекает итоги ЛСР (БИМ и РИМ) в базисном и текущем уровнях цен по всем статьям затрат."""
+    """Извлекает итоги ЛСР (БИМ и РИМ 3.01) в базисном и текущем уровнях цен."""
     price_nodes = root.xpath(".//*[local-name()='EstimatePrice']")
     price_block = price_nodes[0] if price_nodes else root
+    summary_nodes = price_block.xpath("./*[local-name()='Summary']")
+    summary_block = summary_nodes[0] if summary_nodes else price_block
 
     def _get_block_total(kind: str) -> float:
         p_tag = "PriceBase" if kind == "base" else "PriceCurrent"
@@ -149,13 +167,14 @@ def _extract_lsr_costs(root: etree._Element) -> dict:
                     return val
         return 0.0
 
-    def _pair_any(tags: tuple[str, ...], kind: str) -> float:
+    def _pair_any(tags: tuple[str, ...], kind: str, target: etree._Element | None = None) -> float:
+        blk = target if target is not None else summary_block
         alt_tag = "Base" if kind == "base" else "Current"
         for t in tags:
-            v = _get_tag_value(price_block, t, kind)
+            v = _get_tag_value(blk, t, kind)
             if v != 0.0:
                 return v
-            for n in price_block.xpath(f".//*[local-name()='{t}']"):
+            for n in blk.xpath(f".//*[local-name()='{t}']"):
                 va = _flt(_txt(n, f"./*[local-name()='{alt_tag}']"))
                 if va != 0.0:
                     return va
@@ -167,19 +186,25 @@ def _extract_lsr_costs(root: etree._Element) -> dict:
     building_cur_rub = _get_tag_value(price_block, "Building", "current")
     mounting_cur_rub = _get_tag_value(price_block, "Mounting", "current")
     equipment_cur_rub = _get_tag_value(price_block, "Equipment", "current")
-    other_cur_rub = _get_tag_value(price_block, "Other", "current")
+    other_cur_rub = (
+        _get_tag_value(price_block, "OtherTotal", "current")
+        or _get_tag_value(price_block, "Other", "current")
+    )
 
     building_base_rub = _get_tag_value(price_block, "Building", "base")
     mounting_base_rub = _get_tag_value(price_block, "Mounting", "base")
     equipment_base_rub = _get_tag_value(price_block, "Equipment", "base")
-    other_base_rub = _get_tag_value(price_block, "Other", "base")
+    other_base_rub = (
+        _get_tag_value(price_block, "OtherTotal", "base")
+        or _get_tag_value(price_block, "Other", "base")
+    )
 
     idle_cur_rub = _get_tag_value(price_block, "Idle", "current") or _get_tag_value(root, "Idle", "current")
     idle_base_rub = _get_tag_value(price_block, "Idle", "base") or _get_tag_value(root, "Idle", "base")
-    load_cur_rub = _get_tag_value(price_block, "Load", "current") or _get_tag_value(root, "Load", "current")
+    load_cur_rub = _get_tag_value(price_block, "UnderLoad", "current") or _get_tag_value(price_block, "Load", "current")
 
-    no_trans_base = _pair_any(("TotalWithoutTransport", "WithoutTransport"), "base")
-    no_trans_cur = _pair_any(("TotalWithoutTransport", "WithoutTransport"), "current")
+    no_trans_base = _pair_any(("TotalWithoutTransport", "WithoutTransport", "Price"), "base")
+    no_trans_cur = _pair_any(("TotalWithoutTransport", "WithoutTransport", "Price"), "current")
 
     mat_base = _pair_any(("Materials",), "base")
     mat_cur = _pair_any(("Materials",), "current")
@@ -190,41 +215,42 @@ def _extract_lsr_costs(root: etree._Element) -> dict:
     tc_equip_base = _pair_any(("EquipmentTC", "TCEquipment"), "base")
     tc_equip_cur = _pair_any(("EquipmentTC", "TCEquipment"), "current")
 
-    mach_base = _pair_any(("Machines",), "base")
-    mach_cur = _pair_any(("Machines",), "current")
+    mach_base = _pair_any(("MachinesTotal", "Machines"), "base")
+    mach_cur = _pair_any(("MachinesTotal", "Machines"), "current")
 
-    otm_surcharge_base = _pair_any(("SalaryMachAdd", "MachinistsSurcharge"), "base")
-    otm_surcharge_cur = _pair_any(("SalaryMachAdd", "MachinistsSurcharge"), "current")
+    otm_surcharge_base = _pair_any(("MachinistSalaryExtra", "SalaryMachAdd", "MachinistsSurcharge"), "base")
+    otm_surcharge_cur = _pair_any(("MachinistSalaryExtra", "SalaryMachAdd", "MachinistsSurcharge"), "current")
 
-    nr_base = _pair_any(("Overheads", "Overhead"), "base")
-    nr_cur = _pair_any(("Overheads", "Overhead"), "current")
+    nr_base = _pair_any(("Overhead", "Overheads"), "base")
+    nr_cur = _pair_any(("Overhead", "Overheads"), "current")
 
-    otm_base = _pair_any(("SalaryMach", "MachinistsSalary"), "base")
-    otm_cur = _pair_any(("SalaryMach", "MachinistsSalary"), "current")
+    otm_base = _pair_any(("MachinistSalary", "SalaryMach", "MachinistsSalary"), "base")
+    otm_cur = _pair_any(("MachinistSalary", "SalaryMach", "MachinistsSalary"), "current")
 
-    ot_base = _pair_any(("Salary", "WorkersSalary"), "base")
-    ot_cur = _pair_any(("Salary", "WorkersSalary"), "current")
+    ot_base = _pair_any(("WorkersSalary",), "base")
+    ot_cur = _pair_any(("WorkersSalary",), "current")
 
     direct_base = _pair_any(("Direct",), "base")
     direct_cur = _pair_any(("Direct",), "current")
 
-    sp_base = _pair_any(("Profits", "Profit"), "base")
-    sp_cur = _pair_any(("Profits", "Profit"), "current")
+    sp_base = _pair_any(("Profit", "Profits"), "base")
+    sp_cur = _pair_any(("Profit", "Profits"), "current")
 
-    trans_base = _pair_any(("Transport", "Transportation"), "base")
-    trans_cur = _pair_any(("Transport", "Transportation"), "current")
+    trans_base = _pair_any(("TransportTotal", "Transport", "Transportation"), "base")
+    trans_cur = _pair_any(("TransportTotal", "Transport", "Transportation"), "current")
 
-    fot_base = _pair_any(("FOT", "LaborCosts", "WageFund"), "base")
-    fot_cur = _pair_any(("FOT", "LaborCosts", "WageFund"), "current")
+    fot_base = _pair_any(("Salary", "FOT", "WageFund"), "base")
+    fot_cur = _pair_any(("Salary", "FOT", "WageFund"), "current")
 
     zt_total = _flt(
-        _txt(price_block, ".//*[local-name()='Labor']/*[local-name()='Workers']")
-        or _txt(price_block, ".//*[local-name()='WorkersLabor']")
+        _txt(summary_block, "./*[local-name()='LaborCosts']")
+        or _txt(price_block, ".//*[local-name()='Labor']/*[local-name()='Workers']")
     )
     ztm_total = _flt(
-        _txt(price_block, ".//*[local-name()='Labor']/*[local-name()='Machinists']")
-        or _txt(price_block, ".//*[local-name()='MachinistsLabor']")
+        _txt(summary_block, "./*[local-name()='MachinistLaborCosts']")
+        or _txt(price_block, ".//*[local-name()='Labor']/*[local-name()='Machinists']")
     )
+
 
     if total_cur_rub == 0.0:
         total_cur_rub = building_cur_rub + mounting_cur_rub + equipment_cur_rub + other_cur_rub
@@ -282,11 +308,12 @@ def _extract_lsr_costs(root: etree._Element) -> dict:
         "ztm_total": round(ztm_total, 4),
     }
 
-
 def _extract_section_totals(sec_node: etree._Element) -> dict:
-    """Извлекает итоги раздела ЛСР (<SectionPrice> / <Summary> / <Totals>)."""
-    sp_nodes = sec_node.xpath("./*[local-name()='SectionPrice'] | ./*[local-name()='Summary'] | ./*[local-name()='Totals']")
-    block = sp_nodes[0] if sp_nodes else sec_node
+    """Извлекает итоги раздела ЛСР (<SectionPrice> / <Summary>) по XSD 3.01 БИМ и РИМ."""
+    sp_nodes = sec_node.xpath("./*[local-name()='SectionPrice']")
+    price_block = sp_nodes[0] if sp_nodes else sec_node
+    sum_nodes = price_block.xpath("./*[local-name()='Summary']")
+    block = sum_nodes[0] if sum_nodes else price_block
 
     def _pair_val(tag_names: tuple[str, ...], kind: str) -> float:
         alt_p_tag = "Base" if kind == "base" else "Current"
@@ -301,36 +328,36 @@ def _extract_section_totals(sec_node: etree._Element) -> dict:
         return 0.0
 
     return {
-        "total_base": _pair_val(("Total",), "base"),
-        "total_cur": _pair_val(("Total",), "current"),
-        "building_base": _get_tag_value(block, "Building", "base"),
-        "building_cur": _get_tag_value(block, "Building", "current"),
-        "mounting_base": _get_tag_value(block, "Mounting", "base"),
-        "mounting_cur": _get_tag_value(block, "Mounting", "current"),
-        "equip_base": _get_tag_value(block, "Equipment", "base"),
-        "equip_cur": _get_tag_value(block, "Equipment", "current"),
-        "other_base": _get_tag_value(block, "Other", "base"),
-        "other_cur": _get_tag_value(block, "Other", "current"),
+        "total_base": _get_tag_value(price_block, "Total", "base") or _pair_val(("Total",), "base"),
+        "total_cur": _get_tag_value(price_block, "Total", "current") or _pair_val(("Total",), "current"),
+        "building_base": _get_tag_value(price_block, "Building", "base"),
+        "building_cur": _get_tag_value(price_block, "Building", "current"),
+        "mounting_base": _get_tag_value(price_block, "Mounting", "base"),
+        "mounting_cur": _get_tag_value(price_block, "Mounting", "current"),
+        "equip_base": _get_tag_value(price_block, "Equipment", "base"),
+        "equip_cur": _get_tag_value(price_block, "Equipment", "current"),
+        "other_base": _get_tag_value(price_block, "OtherTotal", "base") or _get_tag_value(price_block, "Other", "base"),
+        "other_cur": _get_tag_value(price_block, "OtherTotal", "current") or _get_tag_value(price_block, "Other", "current"),
         "direct_base": _pair_val(("Direct",), "base"),
         "direct_cur": _pair_val(("Direct",), "current"),
-        "ot_base": _pair_val(("Salary", "WorkersSalary"), "base"),
-        "ot_cur": _pair_val(("Salary", "WorkersSalary"), "current"),
-        "otm_base": _pair_val(("SalaryMach", "MachinistsSalary"), "base"),
-        "otm_cur": _pair_val(("SalaryMach", "MachinistsSalary"), "current"),
-        "otm_surcharge_base": _pair_val(("SalaryMachAdd", "MachinistsSurcharge"), "base"),
-        "otm_surcharge_cur": _pair_val(("SalaryMachAdd", "MachinistsSurcharge"), "current"),
-        "fot_base": _pair_val(("FOT", "LaborCosts", "WageFund"), "base"),
-        "fot_cur": _pair_val(("FOT", "LaborCosts", "WageFund"), "current"),
-        "mach_base": _pair_val(("Machines",), "base"),
-        "mach_cur": _pair_val(("Machines",), "current"),
+        "ot_base": _pair_val(("WorkersSalary",), "base"),
+        "ot_cur": _pair_val(("WorkersSalary",), "current"),
+        "otm_base": _pair_val(("MachinistSalary", "SalaryMach", "MachinistsSalary"), "base"),
+        "otm_cur": _pair_val(("MachinistSalary", "SalaryMach", "MachinistsSalary"), "current"),
+        "otm_surcharge_base": _pair_val(("MachinistSalaryExtra", "SalaryMachAdd", "MachinistsSurcharge"), "base"),
+        "otm_surcharge_cur": _pair_val(("MachinistSalaryExtra", "SalaryMachAdd", "MachinistsSurcharge"), "current"),
+        "fot_base": _pair_val(("Salary", "FOT", "WageFund"), "base"),
+        "fot_cur": _pair_val(("Salary", "FOT", "WageFund"), "current"),
+        "mach_base": _pair_val(("MachinesTotal", "Machines"), "base"),
+        "mach_cur": _pair_val(("MachinesTotal", "Machines"), "current"),
         "mat_base": _pair_val(("Materials",), "base"),
         "mat_cur": _pair_val(("Materials",), "current"),
-        "nr_base": _pair_val(("Overheads", "Overhead"), "base"),
-        "nr_cur": _pair_val(("Overheads", "Overhead"), "current"),
-        "sp_base": _pair_val(("Profits", "Profit"), "base"),
-        "sp_cur": _pair_val(("Profits", "Profit"), "current"),
-        "trans_base": _pair_val(("Transport", "Transportation"), "base"),
-        "trans_cur": _pair_val(("Transport", "Transportation"), "current"),
+        "nr_base": _pair_val(("Overhead", "Overheads"), "base"),
+        "nr_cur": _pair_val(("Overhead", "Overheads"), "current"),
+        "sp_base": _pair_val(("Profit", "Profits"), "base"),
+        "sp_cur": _pair_val(("Profit", "Profits"), "current"),
+        "trans_base": _pair_val(("TransportTotal", "Transport", "Transportation"), "base"),
+        "trans_cur": _pair_val(("TransportTotal", "Transport", "Transportation"), "current"),
         "tc_mat_base": _pair_val(("MaterialsTC", "TCMaterials"), "base"),
         "tc_mat_cur": _pair_val(("MaterialsTC", "TCMaterials"), "current"),
         "tc_equip_base": _pair_val(("EquipmentTC", "TCEquipment"), "base"),
@@ -363,7 +390,8 @@ def _extract_item_totals(item: etree._Element) -> tuple[float, float]:
             direct_cur = _flt(_txt(cur_node, "./*[local-name()='Direct']"))
             if direct_cur == 0.0:
                 direct_cur = (
-                    _flt(_txt(cur_node, "./*[local-name()='Salary']"))
+                    _flt(_txt(cur_node, "./*[local-name()='WorkersSalary']"))
+                    + _flt(_txt(cur_node, "./*[local-name()='MachinistSalary']"))
                     + _flt(_txt(cur_node, "./*[local-name()='Machines']"))
                     + _flt(_txt(cur_node, "./*[local-name()='Materials']"))
                 )
@@ -372,6 +400,7 @@ def _extract_item_totals(item: etree._Element) -> tuple[float, float]:
             total_cur = round(direct_cur + ovh_cur + prof_cur, 2)
 
     return total_base, total_cur
+
 
 
 def _parse_lsr_item(
@@ -463,6 +492,11 @@ def _parse_lsr_item(
                 "linked_item_num": _txt(sub_res, "./*[local-name()='LinkResource']/*[local-name()='Num']"),
             })
 
+        pu_base = _find_first(per_unit, "./*[local-name()='Base']") or per_unit
+        pu_nat = _find_first(per_unit, "./*[local-name()='Natural']") or per_unit
+        totals_base = _find_first(cost, "./*[local-name()='Totals']/*[local-name()='Base']") or base_node
+        totals_cur = _find_first(cost, "./*[local-name()='Totals']/*[local-name()='Current']") or cur_node
+
         return {
             "num": _txt(cost, "./*[local-name()='Num']", str(idx)),
             "section_num": sec_num,
@@ -472,23 +506,23 @@ def _parse_lsr_item(
             "name": _txt(cost, "./*[local-name()='Name']"),
             "unit": _txt(cost, "./*[local-name()='Unit']"),
             "qty": _flt(_txt(cost, "./*[local-name()='QuantityTotal']") or _txt(cost, "./*[local-name()='Quantity']")),
-            "unit_pz": _flt(_txt(per_unit, "./*[local-name()='Direct']")),
-            "unit_ot": _flt(_txt(per_unit, "./*[local-name()='WorkersSalary']") or _txt(per_unit, "./*[local-name()='Salary']")),
-            "unit_otm": _flt(_txt(per_unit, "./*[local-name()='MachinistsSalary']") or _txt(per_unit, "./*[local-name()='SalaryMach']")),
-            "unit_em": _flt(_txt(per_unit, "./*[local-name()='Machines']")),
-            "unit_mat": _flt(_txt(per_unit, "./*[local-name()='Materials']")),
-            "unit_zt": _flt(_txt(per_unit, "./*[local-name()='LaborCosts']")),
-            "unit_ztm": _flt(_txt(per_unit, "./*[local-name()='MachinistLaborCosts']") or _txt(per_unit, "./*[local-name()='MachinistsLaborCosts']")),
-            "direct_base": _flt(_txt(base_node, "./*[local-name()='Direct']")),
-            "direct_cur": _flt(_txt(cur_node, "./*[local-name()='Direct']")),
-            "ot_base": _flt(_txt(base_node, "./*[local-name()='Salary']")),
-            "ot_cur": _flt(_txt(cur_node, "./*[local-name()='Salary']")),
-            "otm_base": _flt(_txt(base_node, "./*[local-name()='SalaryMach']")),
-            "otm_cur": _flt(_txt(cur_node, "./*[local-name()='SalaryMach']")),
-            "em_base": _flt(_txt(base_node, "./*[local-name()='Machines']")),
-            "em_cur": _flt(_txt(cur_node, "./*[local-name()='Machines']")),
-            "mat_base": _flt(_txt(base_node, "./*[local-name()='Materials']")),
-            "mat_cur": _flt(_txt(cur_node, "./*[local-name()='Materials']")),
+            "unit_pz": _flt(_txt(pu_base, "./*[local-name()='Direct']")),
+            "unit_ot": _flt(_txt(pu_base, "./*[local-name()='WorkersSalary']")),
+            "unit_otm": _flt(_txt(pu_base, "./*[local-name()='MachinistSalary']") or _txt(pu_base, "./*[local-name()='MachinistsSalary']")),
+            "unit_em": _flt(_txt(pu_base, "./*[local-name()='Machines']")),
+            "unit_mat": _flt(_txt(pu_base, "./*[local-name()='Materials']")),
+            "unit_zt": _flt(_txt(pu_nat, "./*[local-name()='LaborCosts']")),
+            "unit_ztm": _flt(_txt(pu_nat, "./*[local-name()='MachinistLaborCosts']") or _txt(pu_nat, "./*[local-name()='MachinistsLaborCosts']")),
+            "direct_base": _flt(_txt(totals_base, "./*[local-name()='Direct']")),
+            "direct_cur": _flt(_txt(totals_cur, "./*[local-name()='Direct']")),
+            "ot_base": _flt(_txt(totals_base, "./*[local-name()='WorkersSalary']")),
+            "ot_cur": _flt(_txt(totals_cur, "./*[local-name()='WorkersSalary']")),
+            "otm_base": _flt(_txt(totals_base, "./*[local-name()='MachinistSalary']") or _txt(totals_base, "./*[local-name()='SalaryMach']")),
+            "otm_cur": _flt(_txt(totals_cur, "./*[local-name()='MachinistSalary']") or _txt(totals_cur, "./*[local-name()='SalaryMach']")),
+            "em_base": _flt(_txt(totals_base, "./*[local-name()='Machines']")),
+            "em_cur": _flt(_txt(totals_cur, "./*[local-name()='Machines']")),
+            "mat_base": _flt(_txt(totals_base, "./*[local-name()='Materials']")),
+            "mat_cur": _flt(_txt(totals_cur, "./*[local-name()='Materials']")),
             "total_base": total_base,
             "total_cur": total_cur,
             "indices": indices_list,
@@ -504,6 +538,7 @@ def _parse_lsr_item(
             "is_work": True,
             "resources": sub_resources,
         }
+
    
     res_node = None
     res_tag = ""
@@ -702,7 +737,13 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
 
     # 1. ЛОКАЛЬНЫЙ СМЕТНЫЙ РАСЧЕТ (БИМ / РИМ)
     if doc_type == "ЛСР":
-        method = "БИМ" if root.xpath(".//*[local-name()='IndexType']") else "РИМ"
+        schema_loc = " ".join(str(v) for v in root.attrib.values())
+        if "ResourceIndexMethod" in schema_loc:
+            method = "РИМ"
+        elif "BaseIndexMethod" in schema_loc:
+            method = "БИМ"
+        else:
+            method = "БИМ" if root.xpath(".//*[local-name()='IndexType']") else "РИМ"
         full_num = _txt(root, ".//*[local-name()='Estimate']/*[local-name()='Num']") or Path(filename).stem
         s_num = _short_num(full_num, filename)
         name = _txt(root, ".//*[local-name()='Estimate']/*[local-name()='Name']")
@@ -717,19 +758,20 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
             or _txt(root, ".//*[local-name()='SNB']/*[local-name()='Num']")
         )
         snb_reg_date = (
-            _txt(root, ".//*[local-name()='Legal']/*[local-name()='Main']/*[local-name()='Date']")
-            or _txt(root, ".//*[local-name()='SNB']/*[local-name()='Date']")
+            _extract_tdate(_find_first(root, ".//*[local-name()='Legal']/*[local-name()='Main']/*[local-name()='Date']"))
+            or _extract_tdate(_find_first(root, ".//*[local-name()='SNB']/*[local-name()='Date']"))
         )
         snb_addon = (
-            _txt(root, ".//*[local-name()='Legal']/*[local-name()='Changes']/*[last()]/*[local-name()='Num']")
+            _txt(root, ".//*[local-name()='Legal']/*[local-name()='Main']/*[local-name()='Orders']")
+            or _txt(root, ".//*[local-name()='Legal']/*[local-name()='Changes']/*[last()]/*[local-name()='Num']")
             or _txt(root, ".//*[local-name()='SNB']/*[local-name()='Addon']")
         )
 
         cur_year = _txt(root, ".//*[local-name()='PriceLevelCur']/*[local-name()='Year']")
         base_year = _txt(root, ".//*[local-name()='PriceLevelBase']/*[local-name()='Year']")
-  
+
         cur_quarter = _txt(root, ".//*[local-name()='PriceLevelCur']/*[local-name()='Quarter']")
-        cur_date = _txt(root, ".//*[local-name()='PriceLevelCur']/*[local-name()='Date']")
+        cur_date = _extract_tdate(_find_first(root, ".//*[local-name()='PriceLevelCur']/*[local-name()='Date']"))
         if cur_year and cur_quarter:
             cur_price_level = f"{cur_year}-Q{cur_quarter}"
         else:
@@ -746,7 +788,7 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
         sec_nodes = root.xpath(".//*[local-name()='Section']")
         if sec_nodes:
             for s_idx, sec_node in enumerate(sec_nodes, start=1):
-                sec_num = _txt(sec_node, "./*[local-name()='Num']", str(s_idx))
+                sec_num = _txt(sec_node, "./*[local-name()='Code']") or _txt(sec_node, "./*[local-name()='Num']", str(s_idx))
                 sec_name = _txt(sec_node, "./*[local-name()='Name']", f"Раздел {sec_num}")
                 sec_totals = _extract_section_totals(sec_node)
                 sec_items = []
@@ -773,10 +815,13 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
                 if parsed_it is not None:
                     items.append(parsed_it)
 
+        export_dt = _txt(root, "./*[local-name()='ExportDateTime']")
         smeta_date = (
-            _txt(root, ".//*[local-name()='Estimate']/*[local-name()='Date']")
-            or _txt(root, ".//*[local-name()='Date']")
+            _extract_tdate(_find_first(root, ".//*[local-name()='Estimate']/*[local-name()='Date']"))
+            or _extract_tdate(_find_first(root, ".//*[local-name()='Date']"))
+            or (export_dt[:10] if len(export_dt) >= 10 else "")
         )
+
 
         return {
             "doc_type": "ЛСР",

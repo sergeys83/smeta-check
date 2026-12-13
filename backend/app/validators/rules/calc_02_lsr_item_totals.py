@@ -261,6 +261,9 @@ def calc_02_04_norm_position_total_base(package: dict, ctx: dict) -> List[AuditI
     """
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
+      if str(lsr.get("method") or "").upper() == "РИМ":
+        continue
+
         fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
 
@@ -321,6 +324,9 @@ def calc_02_05_norm_position_total_current(package: dict, ctx: dict) -> List[Aud
     """
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
+        if str(lsr.get("method") or "").upper() == "РИМ":
+            continue
+
         fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
 
@@ -434,6 +440,9 @@ def calc_02_07_frsn_resource_base_cost_by_price(package: dict, ctx: dict) -> Lis
     """
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
+        if str(lsr.get("method") or "").upper() == "РИМ":
+            continue
+
         fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
 
@@ -491,6 +500,9 @@ def calc_02_08_frsn_resource_base_cost_by_consumption(package: dict, ctx: dict) 
     """
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
+        if str(lsr.get("method") or "").upper() == "РИМ":
+            continue
+
         fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
 

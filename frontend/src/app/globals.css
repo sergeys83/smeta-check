@@ -1,19 +1,24 @@
 @import "tailwindcss";
 
+/*
+ * Приложение использует только светлую тему.
+ * Раньше здесь был @media (prefers-color-scheme: dark), который при тёмной
+ * теме ОС задавал body светлый текст #ededed. В Tailwind 4 неслойные правила
+ * перебивают утилиты (@layer utilities), поэтому текст становился светлым
+ * и пропадал на белых карточках и таблицах. Тёмный режим убран.
+ */
 :root {
   --background: #ffffff;
-  --foreground: #0f172a;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --foreground: #0f172a; /* slate-900 */
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
   font-feature-settings: "rlig" 1, "calt" 1;
+}
+
+/* Базовый цвет текста — максимально тёмный slate-900 для всех таблиц */
+table {
+  color: #0f172a;
 }

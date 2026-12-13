@@ -98,7 +98,7 @@ export function AuditDropzone({
           ref={folderInputRef}
           type="file"
           multiple
-          webkitdirectory=""
+          {...({ webkitdirectory: "", directory: "" } as React.InputHTMLAttributes<HTMLInputElement>)}
           className="hidden"
           onChange={(e) => {
             if (e.target.files) accept(e.target.files);

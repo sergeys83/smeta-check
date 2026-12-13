@@ -19,9 +19,9 @@ export function ProtocolTable({ issues }: { issues: AuditIssue[] }) {
 
   return (
     <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-      <table className="w-full border-collapse text-xs">
+      <table className="w-full border-collapse text-xs text-slate-900">
         <thead>
-          <tr className="bg-slate-100 text-left text-slate-700">
+          <tr className="bg-slate-100 text-left text-slate-900">
             <th className="border-b border-slate-200 px-2 py-2 font-semibold">Тип</th>
             <th className="border-b border-slate-200 px-2 py-2 font-semibold">Смета</th>
             <th className="border-b border-slate-200 px-2 py-2 font-semibold">Позиция</th>
@@ -35,13 +35,13 @@ export function ProtocolTable({ issues }: { issues: AuditIssue[] }) {
         <tbody>
           {issues.map((issue, idx) => (
             <tr key={idx} className={severityRowClass(issue.severity)}>
-              <td className="border-b border-slate-100 px-2 py-1.5 font-medium">{issue.doc_type || "—"}</td>
-              <td className="border-b border-slate-100 px-2 py-1.5 whitespace-nowrap">{issue.smeta_num || "—"}</td>
-              <td className="border-b border-slate-100 px-2 py-1.5 font-mono">{issue.position || "—"}</td>
-              <td className="border-b border-slate-100 px-2 py-1.5">{issue.check_name || issue.group}</td>
-              <td className="border-b border-slate-100 px-2 py-1.5">{issue.description}</td>
-              <td className="border-b border-slate-100 px-2 py-1.5">{issue.expected || "—"}</td>
-              <td className="border-b border-slate-100 px-2 py-1.5">{issue.actual || "—"}</td>
+              <td className="border-b border-slate-100 px-2 py-1.5 font-medium text-slate-900">{issue.doc_type || "—"}</td>
+              <td className="border-b border-slate-100 px-2 py-1.5 whitespace-nowrap text-slate-900">{issue.smeta_num || "—"}</td>
+              <td className="border-b border-slate-100 px-2 py-1.5 font-mono text-slate-900">{issue.position || "—"}</td>
+              <td className="border-b border-slate-100 px-2 py-1.5 text-slate-900">{issue.check_name || issue.group}</td>
+              <td className="border-b border-slate-100 px-2 py-1.5 text-slate-900">{issue.description}</td>
+              <td className="border-b border-slate-100 px-2 py-1.5 text-slate-900">{issue.expected || "—"}</td>
+              <td className="border-b border-slate-100 px-2 py-1.5 text-slate-900">{issue.actual || "—"}</td>
               <td className="border-b border-slate-100 px-2 py-1.5">
                 <SeverityBadge severity={issue.severity} />
               </td>

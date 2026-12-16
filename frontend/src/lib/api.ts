@@ -389,6 +389,66 @@ export const api = {
       { method: "POST" },
     );
   },
+  
+  /** GET /api/dictionaries/indices/status — статус индексов и сплит-форм ФГИС ЦС. */
+  getIndicesStatus: () =>
+    getJson<IndicesStatus>("/api/dictionaries/indices/status"),
+
+  /** POST /api/dictionaries/split-forms/upload — загрузка .xlsx/.csv сплит-форм. */
+  uploadSplitForms: async (files: File[]) => {
+    const saved: { filename: string; records_count: number }[] = [];
+    const skipped: string[] = [];
+    for (const f of files) {
+      const form = new FormData();
+      form.append("file", f, f.name);
+      const r = await fetch(`${API_BASE}/api/dictionaries/split-forms/upload`, {
+        method: "POST",
+        body: form,
+      });
+      if (!r.ok) {
+        const err = await r.json().catch(() => ({ detail: r.statusText }));
+        skipped.push(err.detail || `${f.name}: ошибка ${r.status}`);
+      } else {
+        const res = await r.json();
+        if (Array.isArray(res.saved)) saved.push(...res.saved);
+        if (Array.isArray(res.skipped)) skipped.push(...res.skipped);
+      }
+    }
+    return { saved, skipped };
+  },
+
+
+  /** POST /api/dictionaries/split-forms/index — переиндексировать папку split-forms. */
+  indexSplitForms: (force: boolean = true) => {
+    const q = new URLSearchParams({ force: String(force) });
+    return getJson<{ status: string; folder: string; files: Record<string, number> }>(
+      `/api/dictionaries/split-forms/index?${q.toString()}`,
+      { method: "POST" },
+    );
+  },
+
+  /** DELETE /api/dictionaries/split-forms/{id} */
+  deleteSplitForm: async (sourceId: number) => {
+    const r = await fetch(`${API_BASE}/api/dictionaries/split-forms/${sourceId}`, {
+      method: "DELETE",
+    });
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({ detail: r.statusText }));
+      throw new Error(err.detail || `Ошибка запроса: ${r.status}`);
+    }
+  },
+
+  /** GET /api/dictionaries/indices/lookup — поиск цены/индекса в сплит-форме. */
+  lookupSplitCode: (region: string, period: string, code: string) => {
+    const q = new URLSearchParams({ region, code });
+    if (period) q.set("period", period);
+    return getJson<{
+      found: boolean;
+      type?: string;
+      item?: SplitResourceItem;
+    }>(`/api/dictionaries/indices/lookup?${q.toString()}`);
+  },
+  
 
   /** GET /api/dictionaries/fsnb/status — статус баз ФСНБ. */
   getFsnbStatus: () =>
@@ -492,3 +552,41 @@ export interface PriceZoneOption {
   center_name: string;
   label: string;
 }
+
+export interface SplitSourceRow {
+  id: number;
+  source_type: string;
+  folder: string;
+  region_code: string;
+  period: string;
+  filename: string;
+  records_count: number;
+  loaded_at: string;
+}
+
+export interface IndicesStatus {
+  db_path: string;
+  indices: {
+    dir: string;
+    available_files: string[];
+    indexed: SplitSourceRow[];
+  };
+  split_forms: {
+    dir: string;
+    available_files: string[];
+    indexed: SplitSourceRow[];
+  };
+}
+
+export interface SplitResourceItem {
+  code?: string;
+  gosr_code?: string;
+  name?: string;
+  unit?: string;
+  region_code?: string;
+  period?: string;
+  price_base?: number;
+  price_cur?: number;
+  index_val?: number;
+}
+

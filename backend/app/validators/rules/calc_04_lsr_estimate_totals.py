@@ -161,12 +161,27 @@ def _sum_estimate_items(items: List[dict]) -> Dict[str, float]:
             dir_b = _flt(it.get("direct_base")) or (ot_b + em_b + mat_b)
             dir_c = _flt(it.get("direct_cur")) or (ot_c + em_c + mat_c)
 
+            for sub_r in it.get("resources") or []:
+                if not sub_r.get("is_refined_override"):
+                    continue
+                sub_mat_b = _flt(sub_r.get("total_base")) + _flt(sub_r.get("transport_base"))
+                sub_mat_c = _flt(sub_r.get("total_cur")) + _flt(sub_r.get("transport_cur"))
+                mat_b += sub_mat_b
+                mat_c += sub_mat_c
+                dir_b += sub_mat_b
+                dir_c += sub_mat_c
+                if _is_tc_code(str(sub_r.get("code") or "")):
+                    acc["tc_mat_base"] += sub_mat_b
+                    acc["tc_mat_cur"] += sub_mat_c
+
+
             acc["mat_base"] += mat_b
             acc["mat_cur"] += mat_c
             acc["mach_base"] += em_b
             acc["mach_cur"] += em_c
             acc["direct_base"] += dir_b
             acc["direct_cur"] += dir_c
+
         else:
             if is_trans:
                 acc["trans_base"] += t_base
@@ -230,7 +245,7 @@ def _check_estimate_metric(
             continue
   # В РИМ тег <PriceBase> в итогах сметы необязателен (minOccurs="0"):
         # если он не выгружен в шапку (0.0), не считаем это ошибкой расхождения
-        if str(lsr.get("method") or "").upper() == "РИМ" and calc_key.endswith("_base") and actual_val == 0.0:
+        if str(lsr.get("method") or "").upper() == "РИМ" and calc_key.endswith("_base"):
             continue       
 
         if abs(actual_val - expected_val) > tol:

@@ -20,17 +20,17 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ChevronDown,
+  ChevronRight,
   CircleAlert,
   Download,
   FileCode,
-  FolderTree,
   Info,
   Loader2,
   PlayCircle,
   Trash2,
   TriangleAlert,
   UploadCloud,
-  X,
 } from "lucide-react";
 import { api, type AuditRule, type AuditResponse, type PackageDocument } from "@/lib/api";
 import { AuditDropzone } from "@/components/AuditDropzone";
@@ -155,9 +155,6 @@ export default function ProjectPage() {
     }
   };
 
-  // Дерево документов в требуемом порядке.
-  const tree = useMemo(() => buildDocTree(documents), [documents]);
-
   const selectedDoc = useMemo(() => {
     if (!selectedDocKey) return undefined;
     const [filename, idxStr] = selectedDocKey.split("::");
@@ -262,28 +259,25 @@ export default function ProjectPage() {
           )}
 
           {tab === "project" && (
-            <>
-              <ProjectInfoSection project={project} />
-              <DocumentsTreeSection
-                tree={tree}
-                documentsQuery={documentsQuery}
-                hasStoredFiles={hasStoredFiles}
-                selectedDocKey={selectedDocKey}
-                onSelect={setSelectedDocKey}
-              />
-            </>
+            <ProjectSidebar
+              project={project}
+              documentsQuery={documentsQuery}
+              hasStoredFiles={hasStoredFiles}
+              selectedDocKey={selectedDocKey}
+              onSelect={setSelectedDocKey}
+            />
           )}
 
           {tab === "protocol" && (
             <>
-              <ProjectInfoSection project={project} compact />
-              <DocumentsTreeSection
-                tree={tree}
+              <ProjectSidebar
+                project={project}
                 documentsQuery={documentsQuery}
                 hasStoredFiles={hasStoredFiles}
                 selectedDocKey={null}
                 onSelect={() => {}}
                 readonly
+                compact
               />
               <AuditSettingsSection
                 loadingRules={loadingRules}
@@ -461,150 +455,155 @@ function FilesMainPane({
   );
 }
 
-/* ============ Вкладки «Проект» и «Протокол» — общие секции ============ */
+/* ============ Вкладки «Проект» и «Протокол» — общая панель ============ */
 
-function ProjectInfoSection({
+type ProjectT = ReturnType<typeof api.getProject> extends Promise<infer T> ? T : never;
+
+/**
+ * Объединённая панель: информация о проекте + сворачивающееся дерево документов.
+ * Без отдельных заголовков секций и без групповых подписей («ОСР…», «ЛСР без ОСР» и т.п.).
+ * Узлы ОСР, у которых есть подчинённые ЛСР, разворачиваются/сворачиваются по стрелочке.
+ */
+function ProjectSidebar({
   project,
-  compact,
-}: {
-  project: ReturnType<typeof api.getProject> extends Promise<infer T> ? (T | undefined) : never;
-  compact?: boolean;
-}) {
-  return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4">
-      <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-500">
-        Информация о проекте
-      </h2>
-      {project ? (
-        <dl className="space-y-1 text-sm">
-          <Row label="Название объекта" value={project.name} />
-          <Row label="Шифр" value={project.code} mono />
-          {!compact && <Row label="Дата" value={project.obj_date} />}
-          {!compact && <Row label="Ценовая зона" value={project.price_zone} />}
-          {!compact && <Row label="Адрес" value={project.address} />}
-        </dl>
-      ) : (
-        <div className="flex items-center gap-2 text-sm text-slate-500">
-          <Loader2 className="size-4 animate-spin" /> Загрузка…
-        </div>
-      )}
-    </section>
-  );
-}
-
-function DocumentsTreeSection({
-  tree,
   documentsQuery,
   hasStoredFiles,
   selectedDocKey,
   onSelect,
   readonly,
+  compact,
 }: {
-  tree: DocTreeGroup[];
+  project: ProjectT | undefined;
   documentsQuery: ReturnType<typeof useQuery<{ documents: PackageDocument[] }>>;
   hasStoredFiles: boolean;
   selectedDocKey: string | null;
   onSelect: (key: string) => void;
   readonly?: boolean;
+  compact?: boolean;
 }) {
+  const documents = documentsQuery.data?.documents ?? [];
+  const nodes = useMemo(() => buildDocNodes(documents), [documents]);
+
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4">
-      <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-slate-500">
-        <FolderTree className="size-4" /> Структура проекта
-      </h2>
-      {!hasStoredFiles ? (
-        <p className="text-sm italic text-slate-500">
-          Файлы не загружены. Перейдите на вкладку «Загруженные файлы».
-        </p>
-      ) : documentsQuery.isFetching ? (
-        <div className="flex items-center gap-2 text-sm text-slate-500">
-          <Loader2 className="size-4 animate-spin" /> Разбор документов…
-        </div>
-      ) : tree.length === 0 ? (
-        <p className="text-sm italic text-slate-500">
-          Документы не распознаны. Проверьте, что загружены файлы .gge / .gsfx корректной
-          структуры.
-        </p>
+    <section className="rounded-xl border border-slate-200 bg-white p-3">
+      {/* Информация о проекте — без заголовка */}
+      {project ? (
+        <dl className="space-y-1 pb-3 text-sm">
+          <Row label="Объект" value={project.name} />
+          <Row label="Шифр" value={project.code} mono />
+          {!compact && <Row label="Дата" value={project.obj_date} />}
+          {!compact && <Row label="Цен. зона" value={project.price_zone} />}
+          {!compact && <Row label="Адрес" value={project.address} />}
+        </dl>
       ) : (
-        <ul className="space-y-0.5">
-          {tree.map((g) => (
-            <TreeGroupItem
-              key={g.label}
-              group={g}
-              selectedDocKey={selectedDocKey}
-              onSelect={onSelect}
-              readonly={readonly}
-            />
-          ))}
-        </ul>
+        <div className="flex items-center gap-2 pb-3 text-sm text-slate-500">
+          <Loader2 className="size-4 animate-spin" /> Загрузка…
+        </div>
       )}
+
+      <div className="border-t border-slate-100 pt-3">
+        {!hasStoredFiles ? (
+          <p className="text-sm italic text-slate-500">
+            Файлы не загружены. Перейдите на вкладку «Загруженные файлы».
+          </p>
+        ) : documentsQuery.isFetching ? (
+          <div className="flex items-center gap-2 text-sm text-slate-500">
+            <Loader2 className="size-4 animate-spin" /> Разбор документов…
+          </div>
+        ) : nodes.length === 0 ? (
+          <p className="text-sm italic text-slate-500">
+            Документы не распознаны. Проверьте, что загружены файлы .gge / .gsfx корректной
+            структуры.
+          </p>
+        ) : (
+          <ul className="space-y-0.5">
+            {nodes.map((n, i) => (
+              <DocNodeRow
+                key={`${n.doc.filename}-${n.doc._idx}-${i}`}
+                node={n}
+                selectedDocKey={selectedDocKey}
+                onSelect={onSelect}
+                readonly={readonly}
+              />
+            ))}
+          </ul>
+        )}
+      </div>
     </section>
   );
 }
 
-function TreeGroupItem({
-  group,
+/**
+ * Узел дерева документов. Если у узла есть дочерние (ОСР → ЛСР), слева рисуется
+ * стрелочка-шеврон, разворачивающая/сворачивающая дочерние элементы.
+ */
+function DocNodeRow({
+  node,
   selectedDocKey,
   onSelect,
   readonly,
   depth = 0,
 }: {
-  group: DocTreeGroup;
+  node: DocNode;
   selectedDocKey: string | null;
   onSelect: (key: string) => void;
   readonly?: boolean;
   depth?: number;
 }) {
+  const hasChildren = node.children.length > 0;
+  const [open, setOpen] = useState(true);
+  const key = `${node.doc.filename}::${node.doc._idx}`;
+  const isSelected = selectedDocKey === key;
+  const label = node.doc.short_num || node.doc.full_num || node.doc.filename;
+
   return (
     <li>
-      <div
-        className="px-2 py-1 text-xs font-semibold uppercase tracking-wide text-slate-500"
-        style={{ paddingLeft: depth * 12 + 8 }}
-      >
-        {group.label}
-        {group.docs.length > 0 && (
-          <span className="ml-1 text-slate-400">({group.docs.length})</span>
+      <div className="flex items-center gap-0.5" style={{ paddingLeft: depth * 14 }}>
+        {hasChildren ? (
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            aria-label={open ? "Свернуть" : "Развернуть"}
+            title={open ? "Свернуть" : "Развернуть"}
+          >
+            {open ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+          </button>
+        ) : (
+          <span className="inline-block w-5 shrink-0" />
         )}
+        <button
+          type="button"
+          disabled={readonly}
+          onClick={() => onSelect(key)}
+          className={`flex flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm ${
+            isSelected
+              ? "bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200"
+              : "text-slate-800 hover:bg-slate-50"
+          } ${readonly ? "cursor-default" : ""}`}
+        >
+          <FileCode className="size-4 shrink-0 text-slate-400" />
+          <span className="font-mono text-[11px] text-slate-500">{node.doc.doc_type}</span>
+          <span className="truncate">
+            {label}
+            {node.doc.name ? ` — ${node.doc.name}` : ""}
+          </span>
+        </button>
       </div>
-      <ul className="space-y-0.5">
-        {group.docs.map((d) => {
-          const key = `${d.filename}::${d._idx}`;
-          const label = d.short_num || d.full_num || d.filename;
-          const isSelected = selectedDocKey === key;
-          return (
-            <li key={key}>
-              <button
-                type="button"
-                disabled={readonly}
-                onClick={() => onSelect(key)}
-                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm ${
-                  isSelected
-                    ? "bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200"
-                    : "text-slate-700 hover:bg-slate-50"
-                } ${readonly ? "cursor-default" : ""}`}
-                style={{ paddingLeft: depth * 12 + 16 }}
-              >
-                <FileCode className="size-4 shrink-0 text-slate-400" />
-                <span className="font-mono text-[11px] text-slate-500">{d.doc_type}</span>
-                <span className="truncate">
-                  {label}
-                  {d.name ? ` — ${d.name}` : ""}
-                </span>
-              </button>
-            </li>
-          );
-        })}
-        {group.children.map((c, i) => (
-          <TreeGroupItem
-            key={`${c.label}-${i}`}
-            group={c}
-            selectedDocKey={selectedDocKey}
-            onSelect={onSelect}
-            readonly={readonly}
-            depth={depth + 1}
-          />
-        ))}
-      </ul>
+      {hasChildren && open && (
+        <ul className="mt-0.5 space-y-0.5">
+          {node.children.map((c, i) => (
+            <DocNodeRow
+              key={`${c.doc.filename}-${c.doc._idx}-${i}`}
+              node={c}
+              selectedDocKey={selectedDocKey}
+              onSelect={onSelect}
+              readonly={readonly}
+              depth={depth + 1}
+            />
+          ))}
+        </ul>
+      )}
     </li>
   );
 }
@@ -660,69 +659,52 @@ function AuditSettingsSection({
 interface DocTreeDoc extends PackageDocument {
   _idx: number;
 }
-interface DocTreeGroup {
-  label: string;
-  docs: DocTreeDoc[];
-  children: DocTreeGroup[];
+interface DocNode {
+  doc: DocTreeDoc;
+  children: DocNode[];
 }
 
 /**
- * Строит дерево документов в требуемом порядке:
- *   ПЗ проектная → СССРС → ОСР (с подчинёнными ЛСР) →
- *   Конъюнктурный анализ → Ведомости объёмов работ → ПЗ сметная.
+ * Плоский список узлов дерева в порядке:
+ *   ПЗ проектная → СССРС → ОСР (с подчинёнными ЛСР в children) →
+ *   Конъюнктурный анализ → Ведомости объёмов работ → ПЗ сметная →
+ *   ЛСР без ОСР.
  *
- * ЛСР привязываются к ОСР по префиксу номера: первые два сегмента номера
- * ЛСР (например «01-01» из «01-01-01-01») совпадают с номером ОСР.
+ * Групповых подписей нет — ОСР с дочерними ЛСР разворачивается по стрелочке.
+ * ЛСР привязываются к ОСР по префиксу номера (первые два сегмента).
  */
-function buildDocTree(documents: PackageDocument[]): DocTreeGroup[] {
+function buildDocNodes(documents: PackageDocument[]): DocNode[] {
   const docs: DocTreeDoc[] = documents.map((d, i) => ({ ...d, _idx: i }));
-
   const byType = (t: string) => docs.filter((d) => d.doc_type === t);
+  const leaf = (d: DocTreeDoc): DocNode => ({ doc: d, children: [] });
 
   const lsrDocs = byType("ЛСР");
   const osrDocs = byType("ОСР").sort(byNumber);
-  const ssrssDocs = byType("ССРСС");
-  const kaDocs = byType("КА");
-  const vorDocs = byType("ВОР");
-  const pzDocs = byType("ПЗ СД");
+  const ssrssDocs = byType("ССРСС").sort(byNumber);
+  const kaDocs = byType("КА").sort(byNumber);
+  const vorDocs = byType("ВОР").sort(byNumber);
+  const pzDocs = byType("ПЗ СД").sort(byNumber);
 
-  // ЛСР без ОСР-родителя попадут в группу «Локальные сметные расчёты».
   const osrNumbers = osrDocs.map((o) => numPrefix(o.short_num || o.full_num || "", 2));
-  const orphanLsr = lsrDocs.filter(
-    (l) => !osrNumbers.some((n) => n && (l.short_num || l.full_num || "").startsWith(n)),
-  );
+  const orphanLsr = lsrDocs
+    .filter((l) => !osrNumbers.some((n) => n && (l.short_num || l.full_num || "").startsWith(n)))
+    .sort(byNumber);
 
-  const osrGroups: DocTreeGroup[] = osrDocs.map((o) => {
+  const nodes: DocNode[] = [];
+  for (const d of pzDocs) nodes.push(leaf(d));
+  for (const d of ssrssDocs) nodes.push(leaf(d));
+  for (const o of osrDocs) {
     const prefix = numPrefix(o.short_num || o.full_num || "", 2);
     const children = lsrDocs
       .filter((l) => prefix && (l.short_num || l.full_num || "").startsWith(prefix))
-      .sort(byNumber);
-    return {
-      label: `ОСР ${o.short_num || o.full_num || ""}`,
-      docs: [o],
-      children: [
-        {
-          label: `ЛСР (подчинённые)`,
-          docs: children,
-          children: [],
-        },
-      ],
-    };
-  });
-
-  return [
-    { label: "ПЗ проектная", docs: pzDocs, children: [] },
-    { label: "ССРСС (сводный сметный расчёт)", docs: ssrssDocs, children: [] },
-    ...osrGroups,
-    { label: "Конъюнктурный анализ", docs: kaDocs, children: [] },
-    { label: "Ведомости объёмов работ", docs: vorDocs, children: [] },
-    { label: "ПЗ сметная", docs: [], children: [] },
-    {
-      label: "Локальные сметные расчёты (без ОСР)",
-      docs: orphanLsr.sort(byNumber),
-      children: [],
-    },
-  ].filter((g) => g.docs.length > 0 || g.children.length > 0);
+      .sort(byNumber)
+      .map(leaf);
+    nodes.push({ doc: o, children });
+  }
+  for (const d of kaDocs) nodes.push(leaf(d));
+  for (const d of vorDocs) nodes.push(leaf(d));
+  for (const d of orphanLsr) nodes.push(leaf(d));
+  return nodes;
 }
 
 function byNumber(a: PackageDocument, b: PackageDocument): number {

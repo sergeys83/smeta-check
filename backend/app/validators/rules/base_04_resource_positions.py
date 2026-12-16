@@ -18,7 +18,7 @@ PRICE_TOLERANCE = 0.02
 QTY_REL_TOLERANCE = 1e-4
 
 SPECIAL_PREFIXES = ("ФССЦПГ", "ТССЦПГ", "ПЕРЕВОЗ", "ПГ_", "ПГ-", "ОССЦЖ", "ОССПЖ", "ОСЭМЖ", "ОСОЦЖО")
-MACHINIST_CODE_RE = re.compile(r"^(?:ФСБЦ-|ФССЦ-|ТСЭМ-|ФСЭМ-)?4-(?:100-\d{3}|\d+-\d+)$", re.IGNORECASE)
+MACHINIST_CODE_RE = re.compile(r"^4-100-\d{3}$")
 
 TC_CODE_RE = re.compile(
     r"^ТЦ_"

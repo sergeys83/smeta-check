@@ -28,7 +28,7 @@ import {
 
 const SUPPLEMENT = "20"; // дополнение № 20 ФСНБ-2022
 
-type TabKey = "lookup" | "browser";
+type TabKey = "lookup" | "browser" | "splits";
 
 export default function ReferencePage() {
   const [tab, setTab] = useState<TabKey>("lookup");
@@ -95,6 +95,168 @@ function TabButton({
     </button>
   );
 }
+
+function SplitFormsTab() {
+  const queryClient = useQueryClient();
+  const [region, setRegion] = useState("52");
+  const [period, setPeriod] = useState("2026-Q2");
+  const [searchCode, setSearchCode] = useState("");
+  const [lookupParams, setLookupParams] = useState<{ region: string; period: string; code: string } | null>(null);
+
+  const statusQuery = useQuery({
+    queryKey: ["indices-status"],
+    queryFn: api.getIndicesStatus,
+  });
+
+  const uploadMutation = useMutation({
+    mutationFn: (files: File[]) => api.uploadSplitForms(files),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["indices-status"] }),
+  });
+
+  const reindexMutation = useMutation({
+    mutationFn: () => api.indexSplitForms(true),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["indices-status"] }),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => api.deleteSplitForm(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["indices-status"] }),
+  });
+
+  const lookupQuery = useQuery({
+    queryKey: ["split-lookup", lookupParams],
+    queryFn: () => api.lookupSplitCode(lookupParams!.region, lookupParams!.period, lookupParams!.code),
+    enabled: lookupParams !== null,
+  });
+
+  const indexedSplits = statusQuery.data?.split_forms.indexed ?? [];
+  const availableSplits = statusQuery.data?.split_forms.available_files ?? [];
+
+  return (
+    <div className="space-y-6">
+      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+              <Database className="size-4 text-emerald-600" /> Сплит-формы ФГИС ЦС (РИМ)
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Загрузите официальные сплит-формы в формате .xlsx или .csv (код региона и квартал определяются автоматически)
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
+              <Upload className="size-4" />
+              Загрузить сплит-форму (.xlsx / .csv)
+              <input
+                type="file"
+                accept=".xlsx,.csv"
+                multiple
+                className="hidden"
+                onChange={(e) => e.target.files && e.target.files.length > 0 && uploadMutation.mutate(Array.from(e.target.files))}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => reindexMutation.mutate()}
+              disabled={reindexMutation.isPending || availableSplits.length === 0}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              {reindexMutation.isPending ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+              Индексировать папку ({availableSplits.length})
+            </button>
+          </div>
+        </div>
+
+        {uploadMutation.data && (
+          <div className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+            Загружено файлов: {uploadMutation.data.saved.length}
+            {uploadMutation.data.skipped.length > 0 && (
+              <div className="mt-1 text-rose-700">Ошибки: {uploadMutation.data.skipped.join("; ")}</div>
+            )}
+          </div>
+        )}
+        {uploadMutation.isError && (
+          <div className="mt-3 text-xs text-rose-700">Ошибка: {(uploadMutation.error as Error).message}</div>
+        )}
+
+        <div className="mt-4 overflow-x-auto rounded-lg border border-slate-200">
+          <table className="min-w-full border-collapse text-sm">
+            <thead className="bg-slate-100 text-slate-600">
+              <tr>
+                <th className="border-r border-slate-200 px-3 py-2 text-left font-medium">Субъект РФ</th>
+                <th className="border-r border-slate-200 px-3 py-2 text-left font-medium">Период</th>
+                <th className="border-r border-slate-200 px-3 py-2 text-left font-medium">Файл</th>
+                <th className="border-r border-slate-200 px-3 py-2 text-right font-medium">Записей</th>
+                <th className="px-3 py-2 text-right font-medium">Действие</th>
+              </tr>
+            </thead>
+            <tbody>
+              {indexedSplits.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-3 py-6 text-center text-slate-500">
+                    Сплит-формы ещё не проиндексированы. Загрузите .xlsx / .csv или нажмите «Индексировать папку».
+                  </td>
+                </tr>
+              ) : (
+                indexedSplits.map((row) => (
+                  <tr key={row.id} className="border-t border-slate-200">
+                    <td className="border-r border-slate-200 px-3 py-2 font-mono">{row.region_code}</td>
+                    <td className="border-r border-slate-200 px-3 py-2 font-mono">{row.period || "—"}</td>
+                    <td className="border-r border-slate-200 px-3 py-2 text-slate-800">{row.filename}</td>
+                    <td className="border-r border-slate-200 px-3 py-2 text-right tabular-nums">{row.records_count.toLocaleString("ru-RU")}</td>
+                    <td className="px-3 py-2 text-right">
+                      <button
+                        type="button"
+                        onClick={() => deleteMutation.mutate(row.id)}
+                        className="text-xs text-rose-600 hover:underline"
+                      >
+                        Удалить
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <h3 className="mb-3 text-sm font-semibold text-slate-800">Проверка актуальной цены / индекса по сплит-форме</h3>
+        <form
+          className="grid grid-cols-1 gap-3 sm:grid-cols-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (searchCode.trim()) setLookupParams({ region: region.trim(), period: period.trim(), code: searchCode.trim() });
+          }}
+        >
+          <input value={region} onChange={(e) => setRegion(e.target.value)} placeholder="Код региона (52)" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          <input value={period} onChange={(e) => setPeriod(e.target.value)} placeholder="Период (2026-Q2)" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          <input value={searchCode} onChange={(e) => setSearchCode(e.target.value)} placeholder="Код (1-100-29, 3-200-03, 01.1...)" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          <button type="submit" className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
+            Проверить
+          </button>
+        </form>
+        {lookupQuery.data && (
+          <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
+            {lookupQuery.data.found && lookupQuery.data.item ? (
+              <div className="space-y-1">
+                <div className="font-medium text-emerald-700">{lookupQuery.data.item.name}</div>
+                <div className="text-xs text-slate-600">
+                  Текущая цена: <b>{lookupQuery.data.item.price_cur || "—"} руб.</b> · Баз. цена: {lookupQuery.data.item.price_base || "—"} · Индекс ГОСР: {lookupQuery.data.item.index_val || "—"}
+                </div>
+              </div>
+            ) : (
+              <span className="text-slate-600">Код не найден в сплит-форме для выбранного региона и периода.</span>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
 
 // ====================== Вкладка 1: Поиск кода ======================
 

@@ -490,6 +490,12 @@ def _parse_lsr_item(
             sr_tag = etree.QName(sub_res).localname
             if sr_tag not in ("Worker", "Machine", "Material", "Equipment", "Transport"):
                 continue
+            sr_trans_base = 0.0
+            sr_trans_cur = 0.0
+            for tr_node in sub_res.xpath("./*[local-name()='Transport']"):
+                sr_trans_base += _flt(_txt(tr_node, "./*[local-name()='PriceTotalBase']"))
+                sr_trans_cur += _flt(_txt(tr_node, "./*[local-name()='PriceTotalCur']"))
+
             sr_pref = _txt(sub_res, "./*[local-name()='Prefix']")
             sr_code = _txt(sub_res, "./*[local-name()='Code']")
             sr_full = (
@@ -504,6 +510,11 @@ def _parse_lsr_item(
 
             is_unacc = parent_tag == "Resources"
             is_refined_override = is_unacc and grandparent_tag == "Item"
+            sr_coeff = _flt(
+                _txt(sub_res, ".//*[local-name()='Coefficients']/*[local-name()='Final']//*[local-name()='CoefValue']")
+                or _txt(sub_res, ".//*[local-name()='Coefficients']/*[local-name()='Final']")
+                or _txt(sub_res, "./*[local-name()='Coeff']")
+            )
 
             sub_resources.append({
                 "res_type": sr_tag,
@@ -513,12 +524,22 @@ def _parse_lsr_item(
                 "unit": _txt(sub_res, "./*[local-name()='Unit']"),
                 "qty_per_unit": _flt(_txt(sub_res, "./*[local-name()='Consumption']")),
                 "norm_qty": _flt(_txt(sub_res, "./*[local-name()='Consumption']")),
+                "qty": _flt(_txt(sub_res, "./*[local-name()='ConsumptionTotal']") or _txt(sub_res, "./*[local-name()='Consumption']")),
+                "price_base_unit": _flt(_txt(sub_res, "./*[local-name()='PricePerUnitBase']")),
+                "price_cur_unit": _flt(_txt(sub_res, "./*[local-name()='PricePerUnitCur']")),
+                "coeff_val": sr_coeff if sr_coeff > 0 else 1.0,
                 "total_base": _flt(_txt(sub_res, "./*[local-name()='PriceTotalBase']")),
                 "total_cur": _flt(_txt(sub_res, "./*[local-name()='PriceTotalCur']")),
                 "is_unaccounted": is_unacc,
                 "is_refined_override": is_refined_override,
+                "id_resource": _txt(sub_res, "./*[local-name()='IDResource']"),
+                "id_resource_link": _txt(sub_res, "./*[local-name()='LinkResource']/*[local-name()='IDResourceLink']"),
                 "linked_item_num": _txt(sub_res, "./*[local-name()='LinkResource']/*[local-name()='Num']"),
+                "transport_base": round(sr_trans_base, 2),
+                "transport_cur": round(sr_trans_cur, 2),
+
             })
+
 
 
         pu_base = _find_first(per_unit, "./*[local-name()='Base']") or per_unit
@@ -576,8 +597,6 @@ def _parse_lsr_item(
             "is_work": True,
             "resources": sub_resources,
         }
-
-
 
    
     res_node = None
@@ -647,6 +666,21 @@ def _parse_lsr_item(
             "price_cur_unit": _flt(_txt(mach_node, "./*[local-name()='PricePerUnitCur']")),
         }
 
+    res_coeff = _flt(
+        _txt(res_node, ".//*[local-name()='Coefficients']/*[local-name()='Final']//*[local-name()='CoefValue']")
+        or _txt(res_node, ".//*[local-name()='Coefficients']/*[local-name()='Final']")
+        or _txt(item, ".//*[local-name()='Coefficients']/*[local-name()='Final']//*[local-name()='CoefValue']")
+        or _txt(item, ".//*[local-name()='Coefficients']/*[local-name()='Final']")
+    )
+    id_res_link = (
+        _txt(res_node, "./*[local-name()='LinkResource']/*[local-name()='IDResourceLink']")
+        or _txt(item, "./*[local-name()='LinkResource']/*[local-name()='IDResourceLink']")
+    )
+    linked_item_num = (
+        _txt(res_node, "./*[local-name()='LinkResource']/*[local-name()='Num']")
+        or _txt(item, "./*[local-name()='LinkResource']/*[local-name()='Num']")
+    )
+
     return {
         "num": _txt(res_node, "./*[local-name()='Num']", str(idx)),
         "section_num": sec_num,
@@ -659,6 +693,7 @@ def _parse_lsr_item(
         "qty_per_unit": qty_per_unit,
         "price_base_unit": price_base_unit,
         "price_cur_unit": price_cur_unit,
+        "coeff_val": res_coeff if res_coeff > 0 else 1.0,
         "total_base": t_base,
         "total_cur": t_cur,
         "indices": merged_idx_list,
@@ -666,6 +701,9 @@ def _parse_lsr_item(
         "index_val": res_single_idx,
         "gosr_code": gosr_code,
         "gosr_index": gosr_index,
+        "id_resource": _txt(res_node, "./*[local-name()='IDResource']"),
+        "id_resource_link": id_res_link,
+        "linked_item_num": linked_item_num,
         "vor_links": vor_links,
         "has_unlinked_refined": has_unlinked_refined,
         "is_work": False,

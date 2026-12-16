@@ -67,47 +67,58 @@ def base_03_01_open_positions_xml(package: dict, ctx: dict) -> List[AuditIssue]:
             code = str(item.get("code") or "").strip()
             resources = item.get("resources") or []
 
-            ksr_group_res = [
+            unacc_res = [
                 r for r in resources
-                if not r.get("is_refined_override")
-                and re.match(r"^\d{2}\.\d+\.\d{2}\.\d{2}$", _clean_subres_code(r))
+                if r.get("is_unaccounted") and not r.get("is_refined_override")
             ]
             refined_res = [r for r in resources if r.get("is_refined_override")]
+            linked_ids = {
+                str(r.get("id_resource_link") or "").strip()
+                for r in refined_res
+                if str(r.get("id_resource_link") or "").strip()
+            }
             next_is_tc = (
                 idx + 1 < len(items)
                 and not items[idx + 1].get("is_work", True)
                 and str(items[idx + 1].get("code") or "").strip().upper().startswith(("ТЦ_", "ФСБЦ", "ФССЦ"))
             )
 
-            has_ksr_group = len(ksr_group_res) > 0
-            has_refined = len(refined_res) > 0 or next_is_tc
+            has_open_marker = any(
+                re.match(r"^\d{2}\.\d+\.\d{2}\.\d{2}$", _clean_subres_code(r)) or bool(r.get("id_resource"))
+                for r in unacc_res
+            )
 
-            active_ksr = [r for r in ksr_group_res if flt(r.get("qty_per_unit") or r.get("norm_qty")) > 0]
-            if active_ksr and not has_refined:
-                issues.append(
-                    AuditIssue(
-                        rule_code="BASE-03-01",
-                        stage=STAGE,
-                        group=GROUP,
-                        filename=lsr_fn,
-                        doc_type="ЛСР",
-                        smeta_num=lsr_num,
-                        position=pos,
-                        check_name='Некорректное определение "открытых" позиций норматива в структуре xml-файла',
-                        description=(
-                            f"Открытая позиция {pos} ({code}) в ЛСР ({lsr_num}) содержит неучтенный ресурс "
-                            f"по группе КСР ({_clean_subres_code(active_ksr[0])}), но к ней не привязан уточняющий ресурс."
-                        ),
-                        expected="Привязка уточняющего ресурса (ФСБЦ / ТЦ) к открытой позиции",
-                        actual="Уточняющий ресурс не привязан",
-                        severity="Ошибка",
+            for u_res in unacc_res:
+                u_qty = flt(u_res.get("qty_per_unit") or u_res.get("norm_qty"))
+                if u_qty == 0.0:
+                    continue
+                u_id = str(u_res.get("id_resource") or "").strip()
+                is_linked = (u_id and u_id in linked_ids) or (not u_id and (bool(refined_res) or next_is_tc))
+                if not is_linked:
+                    issues.append(
+                        AuditIssue(
+                            rule_code="BASE-03-01",
+                            stage=STAGE,
+                            group=GROUP,
+                            filename=lsr_fn,
+                            doc_type="ЛСР",
+                            smeta_num=lsr_num,
+                            position=pos,
+                            check_name='Некорректное определение "открытых" позиций норматива в структуре xml-файла',
+                            description=(
+                                f"Открытая позиция {pos} ({code}) в ЛСР ({lsr_num}) содержит неучтенный ресурс "
+                                f"«{_clean_subres_code(u_res)}» (ID={u_id or '—'}), но к нему не привязан уточняющий ресурс."
+                            ),
+                            expected="Привязка уточняющего ресурса (ФСБЦ / ТЦ) по IDResourceLink",
+                            actual="Уточняющий ресурс не привязан",
+                            severity="Уведомление",
+                        )
                     )
-                )
 
             db_norm = lookup_norm_for_item(lsr, item)
             if db_norm is not None:
                 db_is_open = any(int(r.get("is_abstract") or 0) == 1 for r in (db_norm.get("resources") or []))
-                if db_is_open != has_ksr_group:
+                if db_is_open != has_open_marker:
                     issues.append(
                         AuditIssue(
                             rule_code="BASE-03-01",
@@ -123,7 +134,7 @@ def base_03_01_open_positions_xml(package: dict, ctx: dict) -> List[AuditIssue]:
                                 f"не соответствует эталонной базе ФСНБ."
                             ),
                             expected="Открытая" if db_is_open else "Закрытая",
-                            actual="Открытая" if has_ksr_group else "Закрытая",
+                            actual="Открытая" if has_open_marker else "Закрытая",
                             severity="Ошибка",
                         )
                     )
@@ -132,42 +143,61 @@ def base_03_01_open_positions_xml(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-03-02",
-    name="Некорректный состав ресурсов норматива",
+    name="Проверка добавления в закрытую расценку дополнительных ресурсов",
     stage=STAGE,
     group=GROUP,
 )
-def base_03_02_resource_composition(package: dict, ctx: dict) -> List[AuditIssue]:
+def base_03_02_extra_resources_in_closed_norm(package: dict, ctx: dict) -> List[AuditIssue]:
     issues: List[AuditIssue] = []
     for lsr, item, db_norm in _iter_matched_norms(package):
         db_res_list = db_norm.get("resources") or []
         if not db_res_list:
             continue
 
-        method = str(lsr.get("method") or "").upper()
-        xml_res_codes = {
-            _clean_subres_code(r)
-            for r in (item.get("resources") or [])
-            if _clean_subres_code(r)
+        db_is_open = any(int(r.get("is_abstract") or 0) == 1 for r in db_res_list)
+        if db_is_open:
+            continue
+
+        db_codes = {
+            normalize_resource_code(r.get("res_code")).upper()
+            for r in db_res_list
+            if str(r.get("res_code") or "").strip()
         }
-        # В БИМ 3.01 учтенные ресурсы единичной расценки в <ResourcesInternal> не выгружаются (кроме ПНР)
-        if method == "БИМ" and not xml_res_codes:
+
+        sub_resources = item.get("resources") or []
+        if not sub_resources:
+            continue
+
+        excluded_from_db: List[str] = []
+        extra_codes: List[str] = []
+
+        for res in sub_resources:
+            raw_r = str(res.get("raw_code") or res.get("code") or "").strip()
+            if not raw_r or raw_r == "999-9900" or raw_r.upper().startswith(NON_BASE_PREFIXES):
+                continue
+            canon_r = _clean_subres_code(res).upper()
+            if not canon_r:
+                continue
+
+            r_qty = flt(res.get("qty_per_unit") or res.get("norm_qty"))
+            is_excl = bool(res.get("is_excluded")) or r_qty < 0
+
+            if is_excl and canon_r in db_codes:
+                excluded_from_db.append(raw_r)
+            elif not is_excl and canon_r not in db_codes:
+                extra_codes.append(raw_r)
+
+        if not extra_codes:
             continue
 
         lsr_fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or lsr_fn
         pos = str(item.get("num", ""))
         code = str(item.get("code") or "").strip()
+        added_str = ", ".join(extra_codes[:5])
 
-        db_res_codes = {
-            normalize_resource_code(r.get("res_code"))
-            for r in db_res_list
-            if str(r.get("res_code") or "").strip()
-            and str(r.get("res_code") or "").strip() not in AGGREGATE_LABOR_CODES
-            and int(r.get("is_abstract") or 0) == 0
-        }
-
-        missing = sorted(db_res_codes - xml_res_codes)
-        if missing:
+        if excluded_from_db:
+            replaced_str = ", ".join(excluded_from_db[:5])
             issues.append(
                 AuditIssue(
                     rule_code="BASE-03-02",
@@ -177,18 +207,37 @@ def base_03_02_resource_composition(package: dict, ctx: dict) -> List[AuditIssue
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position=pos,
-                    check_name="Некорректный состав ресурсов норматива",
+                    check_name="Проверка добавления в закрытую расценку дополнительных ресурсов",
                     description=(
-                        f"В позиции {pos} ({code}) ЛСР ({lsr_num}) состав ресурсов не соответствует ФСНБ: "
-                        f"отсутствуют обязательные ресурсы ({', '.join(missing[:5])})."
+                        f"В закрытой расценке {code} (поз. {pos} ЛСР {lsr_num}) выполнена замена "
+                        f"учтенного ресурса ({replaced_str}) на ресурс ({added_str}), что не допускается по Методике № 421/пр."
                     ),
-                    expected=", ".join(sorted(db_res_codes)[:6]),
-                    actual=", ".join(sorted(xml_res_codes)[:6]) or "Ресурсы не указаны",
+                    expected=f"Ресурс по ФСНБ: {replaced_str}",
+                    actual=f"Заменен на: {added_str}",
+                    severity="Уведомление",
+                )
+            )
+        else:
+            issues.append(
+                AuditIssue(
+                    rule_code="BASE-03-02",
+                    stage=STAGE,
+                    group=GROUP,
+                    filename=lsr_fn,
+                    doc_type="ЛСР",
+                    smeta_num=lsr_num,
+                    position=pos,
+                    check_name="Проверка добавления в закрытую расценку дополнительных ресурсов",
+                    description=(
+                        f"В состав закрытой расценки {code} (поз. {pos} ЛСР {lsr_num}) добавлены "
+                        f"дополнительные ресурсы, не предусмотренные нормативом ФСНБ: {added_str}."
+                    ),
+                    expected="Отсутствие дополнительных ресурсов внутри закрытой расценки",
+                    actual=f"Добавлены ресурсы: {added_str}",
                     severity="Ошибка",
                 )
             )
     return issues
-
 
 
 def _check_unit_metric(
@@ -335,7 +384,7 @@ def base_03_08_resource_exclusion(package: dict, ctx: dict) -> List[AuditIssue]:
     issues: List[AuditIssue] = []
     for lsr, item, db_norm in _iter_matched_norms(package):
         db_res_map: Dict[str, dict] = {
-            normalize_resource_code(r.get("res_code")): r
+            normalize_resource_code(r.get("res_code")).upper(): r
             for r in (db_norm.get("resources") or [])
             if str(r.get("res_code") or "").strip()
         }
@@ -348,10 +397,17 @@ def base_03_08_resource_exclusion(package: dict, ctx: dict) -> List[AuditIssue]:
         code = str(item.get("code") or "").strip()
 
         for res in item.get("resources") or []:
-            r_code = _clean_subres_code(res)
+            raw_r = str(res.get("raw_code") or res.get("code") or "").strip()
+            r_code = _clean_subres_code(res).upper()
+            if not r_code or r_code == "999-9900" or raw_r.upper().startswith(NON_BASE_PREFIXES):
+                continue
+
             r_qty = flt(res.get("qty_per_unit") or res.get("norm_qty"))
             is_excluded = bool(res.get("is_excluded")) or r_qty < 0
-            if is_excluded and r_code not in db_res_map:
+            if not is_excluded:
+                continue
+
+            if r_code not in db_res_map:
                 issues.append(
                     AuditIssue(
                         rule_code="BASE-03-08",
@@ -363,60 +419,35 @@ def base_03_08_resource_exclusion(package: dict, ctx: dict) -> List[AuditIssue]:
                         position=pos,
                         check_name="Проверка исключения ресурса из состава норматива",
                         description=(
-                            f"В позиции {pos} ({code}) ЛСР ({lsr_num}) выполнено исключение ресурса «{r_code}», "
+                            f"В позиции {pos} ({code}) ЛСР ({lsr_num}) выполнено исключение ресурса «{raw_r}», "
                             f"который изначально отсутствует в составе эталонного норматива ФСНБ."
                         ),
-                        expected="Исключение ресурса, входящего в состав расценки",
-                        actual=f"Исключен посторонний код {r_code}",
+                        expected="Исключение только допустимых ресурсов из состава расценки",
+                        actual=f"Исключен посторонний код {raw_r}",
                         severity="Ошибка",
                     )
                 )
-    return issues
-
-
-@register_rule(
-    code="BASE-03-09",
-    name="Проверка наличия кода ресурса в составе норматива",
-    stage=STAGE,
-    group=GROUP,
-)
-def base_03_09_resource_code_presence(package: dict, ctx: dict) -> List[AuditIssue]:
-    issues: List[AuditIssue] = []
-    for lsr in package.get("ЛСР", []):
-        lsr_fn = lsr.get("filename", "")
-        lsr_num = lsr.get("full_num") or lsr.get("short_num") or lsr_fn
-        base_year = detect_base_year(lsr)
-
-        for item in lsr.get("items", []):
-            pos = str(item.get("num", ""))
-            for res in item.get("resources") or []:
-                raw_r_code = str(res.get("code") or "").strip()
-                clean_r = _clean_subres_code(res)
-                if not raw_r_code or raw_r_code.upper().startswith(NON_BASE_PREFIXES):
-                    continue
-                if re.match(r"^\d{2}\.\d+\.\d{2}\.\d{2}$", clean_r):
-                    continue
-                db_res = lookup_resource_for_code(lsr, raw_r_code)
-                if db_res is None:
-                    issues.append(
-                        AuditIssue(
-                            rule_code="BASE-03-09",
-                            stage=STAGE,
-                            group=GROUP,
-                            filename=lsr_fn,
-                            doc_type="ЛСР",
-                            smeta_num=lsr_num,
-                            position=pos,
-                            check_name="Проверка наличия кода ресурса в составе норматива",
-                            description=(
-                                f"Код ресурса «{raw_r_code}» в позиции {pos} ЛСР ({lsr_num}) "
-                                f"не найден в ФСБЦ / ФССЦ / ФСЭМ выбранной редакции ФСНБ-{base_year}."
-                            ),
-                            expected=f"Наличие кода {raw_r_code} в базе ресурсов",
-                            actual="Код ресурса отсутствует в СНБ",
-                            severity="Ошибка",
-                        )
+            else:
+                db_r_name = str(db_res_map[r_code].get("res_name") or "").strip()
+                issues.append(
+                    AuditIssue(
+                        rule_code="BASE-03-08",
+                        stage=STAGE,
+                        group=GROUP,
+                        filename=lsr_fn,
+                        doc_type="ЛСР",
+                        smeta_num=lsr_num,
+                        position=pos,
+                        check_name="Проверка исключения ресурса из состава норматива",
+                        description=(
+                            f"В позиции {pos} ({code}) ЛСР ({lsr_num}) из состава норматива исключен "
+                            f"учтенный ресурс «{raw_r}» ({db_r_name[:70]}), что не допускается по п. 53 Методики № 421/пр."
+                        ),
+                        expected=f"Сохранение учтенного ресурса {raw_r} в составе расценки",
+                        actual=f"Исключен ресурс {raw_r}",
+                        severity="Уведомление",
                     )
+                )
     return issues
 
 
@@ -500,6 +531,8 @@ def base_03_11_resource_unit(package: dict, ctx: dict) -> List[AuditIssue]:
                     continue
                 db_res = lookup_resource_for_code(lsr, raw_r_code)
                 if not db_res or not db_res.get("unit"):
+                    continue
+                if re.match(r"^(?:1|2|3|4)-\d{3}-\d+$", _clean_subres_code(res)) or re.match(r"^\d{2}\.\d+\.\d{2}\.\d{2}$", _clean_subres_code(res)):
                     continue
                 exp_unit = str(db_res["unit"]).strip()
                 if norm_unit(act_unit) != norm_unit(exp_unit):
@@ -620,6 +653,8 @@ def base_03_14_resource_name(package: dict, ctx: dict) -> List[AuditIssue]:
                 act_name = str(res.get("name") or "").strip()
                 if not raw_r_code or not act_name or raw_r_code.upper().startswith(NON_BASE_PREFIXES):
                     continue
+                if re.match(r"^(?:1|2|3|4)-\d{3}-\d+$", _clean_subres_code(res)) or re.match(r"^\d{2}\.\d+\.\d{2}\.\d{2}$", _clean_subres_code(res)):
+                    continue               
                 db_res = lookup_resource_for_code(lsr, raw_r_code)
                 if not db_res or not db_res.get("name"):
                     continue

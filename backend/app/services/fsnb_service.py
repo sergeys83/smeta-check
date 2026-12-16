@@ -712,7 +712,7 @@ def find_norm(
     with sqlite3.connect(f"file:{DB_PATH.as_posix()}?mode=ro", uri=True) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
-            "SELECT *, '2022' AS base_year FROM fsnb_norms WHERE code = ? ORDER BY CAST(supplement AS INTEGER) DESC, supplement DESC",
+            "SELECT *, '2022' AS base_year FROM fsnb_norms WHERE code = ? ORDER BY CAST(supplement AS REAL) DESC, supplement DESC",
             (clean_code,),
         ).fetchall()
         if not rows:
@@ -775,7 +775,7 @@ def find_resource(
             ).fetchone()
         else:
             row = conn.execute(
-                "SELECT *, '2022' AS base_year FROM fsbc_prices WHERE code = ? ORDER BY CAST(supplement AS INTEGER) DESC, supplement DESC LIMIT 1",
+                "SELECT *, '2022' AS base_year FROM fsbc_prices WHERE code = ? ORDER BY CAST(supplement AS REAL) DESC, supplement DESC LIMIT 1",
                 (clean_code,),
             ).fetchone()
         return dict(row) if row else None

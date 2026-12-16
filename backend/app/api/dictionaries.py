@@ -1,5 +1,6 @@
 import sqlite3
 from pathlib import Path
+from typing import List
 from fastapi import APIRouter, HTTPException, Query, UploadFile, File, Form
 from app.services.fsnb_service import (
     DB_2020_PATH,
@@ -30,6 +31,9 @@ from app.services.indices_service import (
     index_all_indices_dir,
     index_all_split_forms,
     init_indices_db,
+    SPLIT_EXTS,
+    index_split_file,
+    save_uploaded_split_form,
 )
 from app.services.price_zone_service import (
     PRICE_ZONE_DIR,
@@ -230,16 +234,22 @@ def api_list_all_price_zones():
 @router.get("/indices/status", summary="Статус загруженных баз индексов Минстроя и сплит-форм ФГИС ЦС")
 def get_indices_status():
     init_indices_db()
-    available_indices = [f.name for f in sorted(INDICES_DIR.iterdir()) if f.is_file() and f.suffix.lower() in (".json", ".xml")] if INDICES_DIR.exists() else []
-    available_splits = [f.name for f in sorted(SPLIT_FORMS_DIR.glob("*.xml"))] if SPLIT_FORMS_DIR.exists() else []
+    available_indices = [
+        f.name for f in sorted(INDICES_DIR.iterdir())
+        if f.is_file() and f.suffix.lower() in (".json", ".xml")
+    ] if INDICES_DIR.exists() else []
+    available_splits = [
+        f.name for f in sorted(SPLIT_FORMS_DIR.iterdir())
+        if f.is_file() and f.suffix.lower() in SPLIT_EXTS
+    ] if SPLIT_FORMS_DIR.exists() else []
 
     with sqlite3.connect(DB_INDICES_PATH) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             """
-            SELECT source_type, folder, region_code, period, filename, records_count, loaded_at
+            SELECT id, source_type, folder, region_code, period, filename, records_count, loaded_at
             FROM index_sources
-            ORDER BY folder, filename
+            ORDER BY folder, period DESC, filename
             """
         ).fetchall()
 
@@ -256,6 +266,42 @@ def get_indices_status():
             "indexed": [dict(r) for r in rows if r["folder"] == "split-forms"],
         },
     }
+
+
+@router.post("/split-forms/upload", summary="Загрузить и проиндексировать сплит-форму ФГИС ЦС (.xlsx, .csv)")
+async def upload_split_forms(file: UploadFile = File(...)):
+    init_indices_db()
+    fname = file.filename or ""
+    try:
+        data = await file.read()
+        dest = save_uploaded_split_form(fname, data)
+        count = index_split_file(dest, force=True)
+        return {
+            "saved": [{"filename": dest.name, "records_count": count}],
+            "skipped": [],
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"{fname}: {exc}")
+
+
+
+@router.delete("/split-forms/{source_id}", summary="Удалить загруженную сплит-форму из базы и папки")
+def delete_split_form(source_id: int):
+    init_indices_db()
+    with sqlite3.connect(DB_INDICES_PATH) as conn:
+        row = conn.execute(
+            "SELECT filename FROM index_sources WHERE id = ? AND folder = 'split-forms'",
+            (source_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Сплит-форма не найдена")
+        fname = row[0]
+        conn.execute("DELETE FROM index_sources WHERE id = ?", (source_id,))
+    fp = SPLIT_FORMS_DIR / fname
+    if fp.exists():
+        fp.unlink()
+    return {"status": "ok", "deleted": fname}
+
 
 
 @router.post("/indices/index", summary="Проиндексировать файлы индексов Минстроя из папки indices")

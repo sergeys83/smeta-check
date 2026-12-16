@@ -16,11 +16,11 @@ WORK_PREFIXES = (
 RES_PREFIXES = ("ФСБЦ", "ФСЭМ", "ФССЦ", "ТСЭМ", "ТССЦ")
 
 ORDER_TO_ADDON_2022 = {
-    "905/пр": "1", "1070/пр": "2", "1133/пр": "3", "91/пр": "4",
-    "344/пр": "5", "556/пр": "6", "777/пр": "7", "928/пр": "8",
-    "114/пр": "9", "345/пр": "10", "557/пр": "11", "782/пр": "12",
-    "935/пр": "13", "299/пр": "14", "403/пр": "15", "520/пр": "16",
-    "610/пр": "17", "110/пр": "18", "310/пр": "19", "727/пр": "20",
+    "378/пр": "1", "703/пр": "2", "905/пр": "3", "1133/пр": "4",
+    "84/пр": "5", "335/пр": "6", "551/пр": "7", "817/пр": "8",
+    "102/пр": "9", "323/пр": "10", "524/пр": "11", "747/пр": "12",
+    "69/пр": "13", "299/пр": "14", "490/пр": "15", "696/пр": "16",
+    "91/пр": "17", "301/пр": "18", "435/пр": "18.1", "527/пр": "19", "727/пр": "20",
 }
 
 PNR_LEGACY_TO_CANONICAL = {
@@ -188,6 +188,32 @@ def lookup_norm_for_item(lsr: dict, item: dict) -> Optional[dict]:
     if not res and prefix:
         res = find_norm(clean_code, base_year=base_year, prefix=None, addon=None)
     return enrich_norm_from_resources(res) if res else None
+
+def lookup_norm_strict_edition(lsr: dict, item: dict) -> Optional[dict]:
+    """
+    Ищет расценку строго в той редакции/дополнении ФСНБ, которая указана в заголовке сметы
+    (без тихого переключения на другие дополнения, если в указанной редакции шифра нет).
+    """
+    if is_non_norm_item(item):
+        return None
+    raw_code = str(item.get("code") or "").strip()
+    if not raw_code:
+        return None
+
+    prefix, clean_code = split_prefix_and_code(raw_code)
+    if not clean_code:
+        return None
+
+    base_year = detect_base_year(lsr, prefix)
+    addon = detect_addon_2022(lsr) if base_year == "2022" else None
+
+    res = find_norm(clean_code, base_year=base_year, prefix=prefix or None, addon=addon)
+    if not res and addon and "." in addon:
+        res = find_norm(clean_code, base_year=base_year, prefix=prefix or None, addon=addon.split(".")[0])
+    if not res and prefix:
+        res = find_norm(clean_code, base_year=base_year, prefix=None, addon=addon)
+    return enrich_norm_from_resources(res) if res else None
+
 
 def lookup_resource_for_code(lsr: dict, raw_code: str) -> Optional[dict]:
     code_s = str(raw_code or "").strip()

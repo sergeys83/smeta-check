@@ -152,7 +152,7 @@ def base_08_01_xsd_schema_actuality(package: dict, ctx: dict) -> List[AuditIssue
 )
 def base_08_02_construction_object_type(package: dict, ctx: dict) -> List[AuditIssue]:
     issues: List[AuditIssue] = []
-    for doc_type in ("ЛСР", "ОСР", "ССРСС", "ПЗ СД"):
+    for doc_type in ("ОСР", "ССРСС", "ПЗ СД"):
         for doc in package.get(doc_type, []):
             fn = doc.get("filename", "")
             doc_num = doc.get("full_num") or doc.get("short_num") or fn
@@ -406,6 +406,13 @@ def base_08_07_refined_resources_links(package: dict, ctx: dict) -> List[AuditIs
     stage=STAGE,
     group=GROUP,
 )
+
+@register_rule(
+    code="BASE-08-08",
+    name="Проверка наличия ссылок на открытую позицию норматива ЛСР",
+    stage=STAGE,
+    group=GROUP,
+)
 def base_08_08_open_position_links(package: dict, ctx: dict) -> List[AuditIssue]:
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
@@ -414,7 +421,14 @@ def base_08_08_open_position_links(package: dict, ctx: dict) -> List[AuditIssue]
         items = lsr.get("items", [])
         item_nums = {str(it.get("num") or "").strip() for it in items if str(it.get("num") or "").strip()}
 
-        for item in items:
+        # Собираем все IDResourceLink со всех отдельных ресурсных позиций сметы
+        global_linked_ids = {
+            str(it.get("id_resource_link") or "").strip()
+            for it in items
+            if not it.get("is_work", True) and str(it.get("id_resource_link") or "").strip()
+        }
+
+        for idx, item in enumerate(items):
             if not item.get("is_work", True):
                 continue
 
@@ -422,55 +436,70 @@ def base_08_08_open_position_links(package: dict, ctx: dict) -> List[AuditIssue]
             code = str(item.get("code") or "").strip()
             resources = item.get("resources") or []
 
+            # Уточняющие материалы внутри <Item><Resources> (схема 3.01)
+            local_refined = [r for r in resources if r.get("is_refined_override")]
+            local_linked_ids = {
+                str(r.get("id_resource_link") or "").strip()
+                for r in local_refined
+                if str(r.get("id_resource_link") or "").strip()
+            }
+            all_linked_ids = global_linked_ids | local_linked_ids
+
+            # Проверяем только неучтенные ресурсы из <Cost><Resources>
             for res in resources:
-                r_code = str(res.get("code") or "").strip()
-                is_unaccounted = bool(res.get("is_unaccounted") or res.get("is_open")) or bool(
-                    re.match(r"^\d{2}\.\d+\.\d{2}\.\d{2}$", r_code)
-                )
-                if not is_unaccounted:
+                if res.get("is_refined_override") or not res.get("is_unaccounted"):
                     continue
 
+                r_code = str(res.get("code") or "").strip()
+                r_qty = _flt(res.get("qty_per_unit") or res.get("norm_qty"))
+                if r_qty == 0.0:
+                    continue
+
+                id_res = str(res.get("id_resource") or "").strip()
                 linked_pos = str(res.get("linked_item_num") or res.get("link_num") or "").strip()
-                if not linked_pos:
-                    issues.append(
-                        AuditIssue(
-                            rule_code="BASE-08-08",
-                            stage=STAGE,
-                            group=GROUP,
-                            filename=fn,
-                            doc_type="ЛСР",
-                            smeta_num=lsr_num,
-                            position=pos,
-                            check_name="Проверка наличия ссылок на открытую позицию норматива ЛСР",
-                            description=(
-                                f"Для неучтенного ресурса «{r_code}» в открытой расценке {pos} ({code}) ЛСР ({lsr_num}) "
-                                f"отсутствует привязка (ссылка) на уточняющую позицию ресурса в ЛСР."
-                            ),
-                            expected="Наличие ссылки на уточняющую позицию ресурса в ЛСР",
-                            actual="Ссылка на позицию ресурса отсутствует",
-                            severity="Ошибка",
+
+                if id_res:
+                    if id_res not in all_linked_ids:
+                        issues.append(
+                            AuditIssue(
+                                rule_code="BASE-08-08",
+                                stage=STAGE,
+                                group=GROUP,
+                                filename=fn,
+                                doc_type="ЛСР",
+                                smeta_num=lsr_num,
+                                position=pos,
+                                check_name="Проверка наличия ссылок на открытую позицию норматива ЛСР",
+                                description=(
+                                    f"Для неучтенного ресурса «{r_code}» (ID={id_res}) в открытой расценке {pos} ({code}) "
+                                    f"ЛСР ({lsr_num}) отсутствует привязка уточняющего ресурса (<IDResourceLink>)."
+                                ),
+                                expected="Привязка уточняющего ресурса по IDResourceLink",
+                                actual="Ссылка на позицию ресурса отсутствует",
+                                severity="Уведомление",
+                            )
                         )
-                    )
-                elif item_nums and linked_pos not in item_nums:
-                    issues.append(
-                        AuditIssue(
-                            rule_code="BASE-08-08",
-                            stage=STAGE,
-                            group=GROUP,
-                            filename=fn,
-                            doc_type="ЛСР",
-                            smeta_num=lsr_num,
-                            position=pos,
-                            check_name="Проверка наличия ссылок на открытую позицию норматива ЛСР",
-                            description=(
-                                f"Неучтенный ресурс «{r_code}» в позиции {pos} ({code}) ЛСР ({lsr_num}) "
-                                f"ссылается на несуществующую позицию № {linked_pos}."
-                            ),
-                            expected="Ссылка на существующую позицию ЛСР",
-                            actual=f"Ссылка на поз. {linked_pos} (не найдена)",
-                            severity="Ошибка",
+                elif linked_pos:
+                    if item_nums and linked_pos not in item_nums:
+                        issues.append(
+                            AuditIssue(
+                                rule_code="BASE-08-08",
+                                stage=STAGE,
+                                group=GROUP,
+                                filename=fn,
+                                doc_type="ЛСР",
+                                smeta_num=lsr_num,
+                                position=pos,
+                                check_name="Проверка наличия ссылок на открытую позицию норматива ЛСР",
+                                description=(
+                                    f"Неучтенный ресурс «{r_code}» в позиции {pos} ({code}) ЛСР ({lsr_num}) "
+                                    f"ссылается на несуществующую позицию № {linked_pos}."
+                                ),
+                                expected="Ссылка на существующую позицию ЛСР",
+                                actual=f"Ссылка на поз. {linked_pos} (не найдена)",
+                                severity="Ошибка",
+                            )
                         )
-                    )
     return issues
 
 

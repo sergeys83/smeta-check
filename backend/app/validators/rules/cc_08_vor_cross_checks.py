@@ -20,15 +20,13 @@ def _norm_pos(pos: Optional[str]) -> str:
 
 
 def _parse_unit(unit: Optional[str]) -> Tuple[float, str]:
-    """
-    Разбирает единицу измерения с кратностью, например:
-    '100 м' -> (100.0, 'м'), '1000 шт' -> (1000.0, 'шт'), 'м3' -> (1.0, 'м3'), 'шт.' -> (1.0, 'шт').
-    """
     if not unit:
         return 1.0, ""
     s = str(unit).strip().lower().replace("\xa0", " ")
     s = re.sub(r"\s+", " ", s).rstrip(".")
     s = s.replace("м³", "м3").replace("м²", "м2").replace("куб.м", "м3").replace("кв.м", "м2")
+    s = re.sub(r"\b1\s*т\s*груза\b", "т", s)
+    s = re.sub(r"\bт\s*груза\b", "т", s)
 
     m = re.match(r"^(\d+(?:[.,]\d+)?)\s*(.+)$", s)
     if m:
@@ -53,9 +51,12 @@ def _build_vor_index(package: dict) -> Tuple[Dict[str, dict], Dict[Tuple[str, st
             vor_by_file[fn_key] = vor
 
         for v_item in vor.get("items", []):
+            if v_item.get("is_sub_resource"):
+                continue
             p_num = _norm_pos(v_item.get("num"))
             if fn_key and p_num:
                 items_by_file_pos[(fn_key, p_num)] = v_item
+
 
     return vor_by_file, items_by_file_pos
 
@@ -276,7 +277,7 @@ def cc_08_06_vor_quantities_match(package: dict, ctx: dict) -> List[AuditIssue]:
                 continue
 
             # Допуск 0.005 для учета округления
-            if abs(lsr_norm_qty - vor_total_norm_qty) > 0.005:
+            if abs(abs(lsr_norm_qty) - abs(vor_total_norm_qty)) > 0.02:
                 vor_in_lsr_units = round(vor_total_norm_qty / lsr_mult, 5)
                 issues.append(
                     AuditIssue(
@@ -297,6 +298,7 @@ def cc_08_06_vor_quantities_match(package: dict, ctx: dict) -> List[AuditIssue]:
                         severity="Ошибка",
                     )
                 )
+
     return issues
 
 

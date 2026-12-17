@@ -164,15 +164,10 @@ def base_06_02_resource_as_equipment(package: dict, ctx: dict) -> List[AuditIssu
             wrong_tag = res_type == "Material"
             wrong_summary = bool(summary_type) and summary_type != "Оборудование"
 
-            if wrong_tag or wrong_summary:
+            if res_type == "Material":
                 pos = str(item.get("num", ""))
                 raw_code = str(item.get("code") or "").strip()
                 name = str(item.get("name") or "").strip()
-                actual_desc = (
-                    "Тег <Material> (Материал)"
-                    if wrong_tag
-                    else f"SummaryType = {summary_type}"
-                )
                 issues.append(
                     AuditIssue(
                         rule_code="BASE-06-02",
@@ -188,8 +183,8 @@ def base_06_02_resource_as_equipment(package: dict, ctx: dict) -> List[AuditIssu
                             f"по классификации ФСНБ/КСР относится к оборудованию, но в XML определена как материал."
                         ),
                         expected="Определение позиции в состав «Оборудование» (<Equipment>)",
-                        actual=actual_desc,
+                        actual="Тег <Material> (Материал)",
                         severity="Ошибка",
                     )
                 )
-    return issues
+

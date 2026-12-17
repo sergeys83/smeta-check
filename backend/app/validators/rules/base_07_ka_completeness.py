@@ -52,6 +52,9 @@ def base_07_01_missing_justification_file(package: dict, ctx: dict) -> List[Audi
         ka_num = ka.get("full_num") or ka_fn
 
         for item in ka.get("items", []):
+            if item.get("is_fsbc"):
+                continue
+
             pos = str(item.get("num", ""))
             item_name = str(item.get("name") or "").strip()
             offers = item.get("offers") or []
@@ -203,6 +206,9 @@ def base_07_03_offers_count_min_three(package: dict, ctx: dict) -> List[AuditIss
         ka_num = ka.get("full_num") or ka_fn
 
         for item in ka.get("items", []):
+            if item.get("is_fsbc"):
+                continue
+
             pos = str(item.get("num", ""))
             item_name = str(item.get("name") or "").strip()
             offers = item.get("offers") or []

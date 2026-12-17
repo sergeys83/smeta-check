@@ -13,11 +13,18 @@ GROUP_VOR_COMPLETENESS = "Проверка комплектности ВОР"
     stage=STAGE,
     group=GROUP_VOR_LINKS,
 )
+@register_rule(
+    code="BASE-09-01",
+    name="Проверка наличия ссылок на файл ведомости объемов работ",
+    stage=STAGE,
+    group=GROUP_VOR_LINKS,
+)
 def base_09_01_vor_file_links_presence(package: dict, ctx: dict) -> List[AuditIssue]:
     """
     Проверяет наличие ссылок на файл ВОР (<QTF>/<FileNameQTF>) в позициях ЛСР:
     - если ссылок нет ни в одной рабочей позиции ЛСР — 1 Ошибка на весь файл ЛСР;
-    - если ссылки заполнены частично — 1 Замечание с перечислением позиций через запятую;
+    - если ссылки заполнены частично в рабочих позициях — 1 Замечание с перечислением позиций;
+    - если ссылки не заполнены в ресурсных позициях — 1 Уведомление с перечислением позиций;
     - если в пакете есть ВОР/вложения — проверяет наличие указанного файла ВОР.
     """
     issues: List[AuditIssue] = []
@@ -37,15 +44,18 @@ def base_09_01_vor_file_links_presence(package: dict, ctx: dict) -> List[AuditIs
     for lsr in package.get("ЛСР", []):
         lsr_fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or lsr_fn
-        work_items = [it for it in lsr.get("items", []) if it.get("is_work", True)]
+        all_items = lsr.get("items") or []
+        work_items = [it for it in all_items if it.get("is_work", True)]
         if not work_items:
             continue
 
-        unlinked_positions: List[str] = []
-        linked_count = 0
+        unlinked_work_pos: List[str] = []
+        unlinked_res_pos: List[str] = []
+        linked_work_count = 0
         missing_by_file: dict[str, List[str]] = {}
 
-        for item in work_items:
+        for item in all_items:
+            is_work = bool(item.get("is_work", True))
             pos = str(item.get("num") or "").strip()
             vor_links = item.get("vor_links") or []
             valid_links = [
@@ -55,18 +65,22 @@ def base_09_01_vor_file_links_presence(package: dict, ctx: dict) -> List[AuditIs
 
             if not valid_links:
                 if pos:
-                    unlinked_positions.append(pos)
+                    if is_work:
+                        unlinked_work_pos.append(pos)
+                    else:
+                        unlinked_res_pos.append(pos)
                 continue
 
-            linked_count += 1
-            if all_known_files:
-                for lnk in valid_links:
-                    ref_file = str(lnk.get("file") or "").strip()
-                    ref_base = Path(ref_file).name.lower()
-                    if ref_base and ref_base not in all_known_files and pos:
-                        missing_by_file.setdefault(ref_file, []).append(pos)
+            if is_work:
+                linked_work_count += 1
 
-        if linked_count == 0 and unlinked_positions:
+            for lnk in valid_links:
+                ref_file = str(lnk.get("file") or "").strip()
+                ref_base = Path(ref_file).name.lower()
+                if ref_base and ref_base not in all_known_files and pos:
+                    missing_by_file.setdefault(ref_file, []).append(pos)
+
+        if linked_work_count == 0 and unlinked_work_pos:
             issues.append(
                 AuditIssue(
                     rule_code="BASE-09-01",
@@ -86,27 +100,48 @@ def base_09_01_vor_file_links_presence(package: dict, ctx: dict) -> List[AuditIs
                     severity="Ошибка",
                 )
             )
-        elif unlinked_positions:
-            joined_pos = ", ".join(unlinked_positions)
-            issues.append(
-                AuditIssue(
-                    rule_code="BASE-09-01",
-                    stage=STAGE,
-                    group=GROUP_VOR_LINKS,
-                    filename=lsr_fn,
-                    doc_type="ЛСР",
-                    smeta_num=lsr_num,
-                    position=joined_pos,
-                    check_name="Проверка наличия ссылок на файл ведомости объемов работ",
-                    description=(
-                        f"В ЛСР ({lsr_num}) частично не заполнены ссылки на файл ведомости объемов работ "
-                        f"(<QTF>/<FileNameQTF>) в {len(unlinked_positions)} поз.: {joined_pos}."
-                    ),
-                    expected="Указание имени файла ВОР и номера позиции в блоке <QTF>",
-                    actual=f"Отсутствуют ссылки в поз.: {joined_pos}",
-                    severity="Замечание",
+        else:
+            if unlinked_work_pos:
+                joined_work = ", ".join(unlinked_work_pos)
+                issues.append(
+                    AuditIssue(
+                        rule_code="BASE-09-01",
+                        stage=STAGE,
+                        group=GROUP_VOR_LINKS,
+                        filename=lsr_fn,
+                        doc_type="ЛСР",
+                        smeta_num=lsr_num,
+                        position=joined_work,
+                        check_name="Проверка наличия ссылок на файл ведомости объемов работ",
+                        description=(
+                            f"В ЛСР ({lsr_num}) частично не заполнены ссылки на файл ведомости объемов работ "
+                            f"(<QTF>/<FileNameQTF>) в расценках: {joined_work}."
+                        ),
+                        expected="Указание имени файла ВОР и номера позиции в блоке <QTF>",
+                        actual=f"Отсутствуют ссылки в поз.: {joined_work}",
+                        severity="Замечание",
+                    )
                 )
-            )
+            if unlinked_res_pos:
+                joined_res = ", ".join(unlinked_res_pos)
+                issues.append(
+                    AuditIssue(
+                        rule_code="BASE-09-01",
+                        stage=STAGE,
+                        group=GROUP_VOR_LINKS,
+                        filename=lsr_fn,
+                        doc_type="ЛСР",
+                        smeta_num=lsr_num,
+                        position=joined_res,
+                        check_name="Проверка наличия ссылок на файл ведомости объемов работ",
+                        description=(
+                            f"Уведомление. Отсутствуют ссылки на файл ведомости объемов работ в позициях ЛСР ({joined_res})"
+                        ),
+                        expected="Указание имени файла ВОР и номера позиции в блоке <QTF>",
+                        actual=f"Отсутствуют ссылки в поз.: {joined_res}",
+                        severity="Уведомление",
+                    )
+                )
 
         for ref_file, pos_list in missing_by_file.items():
             joined_missing = ", ".join(pos_list)
@@ -133,13 +168,14 @@ def base_09_01_vor_file_links_presence(package: dict, ctx: dict) -> List[AuditIs
     return issues
 
 
+
 @register_rule(
-    code="BASE-10-01",
+    code="BASE-09-02",
     name="Проверка идентификатора файла обоснования",
     stage=STAGE,
     group=GROUP_VOR_COMPLETENESS,
 )
-def base_10_01_vor_justification_file_id(package: dict, ctx: dict) -> List[AuditIssue]:
+def base_09_02_vor_justification_file_id(package: dict, ctx: dict) -> List[AuditIssue]:
     """
     Проверяет корректность идентификаторов файлов обоснования (<Files>/<File>/<ID>)
     и ссылок на них (<Links>/<Link>/<FileID>) в позициях ВОР.
@@ -261,7 +297,7 @@ def base_10_01_vor_justification_file_id(package: dict, ctx: dict) -> List[Audit
             elif not linked_files:
                 issues.append(
                     AuditIssue(
-                        rule_code="BASE-10-01",
+                        rule_code="BASE-09-02",
                         stage=STAGE,
                         group=GROUP_VOR_COMPLETENESS,
                         filename=vor_fn,
@@ -283,12 +319,12 @@ def base_10_01_vor_justification_file_id(package: dict, ctx: dict) -> List[Audit
 
 
 @register_rule(
-    code="BASE-10-02",
+    code="BASE-09-03",
     name="Проверка нумерации позиций ВОР",
     stage=STAGE,
     group=GROUP_VOR_COMPLETENESS,
 )
-def base_10_02_vor_items_numbering(package: dict, ctx: dict) -> List[AuditIssue]:
+def base_09_03_vor_items_numbering(package: dict, ctx: dict) -> List[AuditIssue]:
     """Проверяет наличие, уникальность и сквозную последовательность нумерации позиций ВОР."""
     issues: List[AuditIssue] = []
 
@@ -354,7 +390,7 @@ def base_10_02_vor_items_numbering(package: dict, ctx: dict) -> List[AuditIssue]
                 if num_int != expected_work_num:
                     issues.append(
                         AuditIssue(
-                            rule_code="BASE-10-02",
+                            rule_code="BASE-09-03",
                             stage=STAGE,
                             group=GROUP_VOR_COMPLETENESS,
                             filename=vor_fn,

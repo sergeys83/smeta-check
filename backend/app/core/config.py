@@ -21,7 +21,7 @@ BACKEND_DIR = ROOT_DIR / "backend" if (ROOT_DIR / "backend").exists() else ROOT_
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    BACKEND_CORS_ORIGINS: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000","http://10.0.15.34:3000",]
+    BACKEND_CORS_ORIGINS: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000","http://10.0.15.34:3000", "http://192.168.1.7"]
 
     # Пути к ресурсам и локальным хранилищам
     XSD_SCHEMAS_PATH: Path = ROOT_DIR / "infra" / "xsd"

@@ -420,6 +420,9 @@ def kac_01_min_three_offers(package: dict, ctx: dict) -> List[AuditIssue]:
         is_gsfx = _is_gsfx_doc(kac, package)
 
         for item in kac.get("items", []):
+            if item.get("is_fsbc"):
+                continue
+
             cnt = int(item.get("offers_count") or len(item.get("offers") or []))
             if is_gsfx and cnt == 0:
                 continue
@@ -509,6 +512,9 @@ def kac_03_attached_files_exist(package: dict, ctx: dict) -> List[AuditIssue]:
         kac_num = kac.get("full_num") or kac_fn
 
         for item in kac.get("items", []):
+            if item.get("is_fsbc"):
+                continue
+
             pos = str(item.get("num", ""))
             for off in item.get("offers", []):
                 links = off.get("link_files") or []

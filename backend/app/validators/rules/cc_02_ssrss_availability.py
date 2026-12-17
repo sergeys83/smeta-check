@@ -9,14 +9,19 @@ from app.validators.engine import register_rule, AuditIssue
     group="Проверка наличия ССРСС",
 )
 def check_ssrss_presence(package: dict, ctx: dict) -> List[AuditIssue]:
-    """Проверяет наличие в пакете ССРСС в текущем и базисном уровнях цен."""
     issues: List[AuditIssue] = []
     ssrss_list = package.get("ССРСС", [])
+    osr_list = package.get("ОСР", [])
+    lsr_list = package.get("ЛСР", [])
 
-    has_current = any(s.get("price_level") == "current" for s in ssrss_list)
-    has_base = any(s.get("price_level") == "base" for s in ssrss_list)
+    if not ssrss_list and not osr_list and len(lsr_list) <= 1:
+        return issues
 
-    if not has_current:
+    is_rim_package = bool(lsr_list) and all(
+        str(lsr.get("method") or "").upper() == "РИМ" for lsr in lsr_list
+    )
+
+    if not any(s.get("price_level") == "current" for s in ssrss_list):
         issues.append(
             AuditIssue(
                 rule_code="CC-02-01",
@@ -28,7 +33,7 @@ def check_ssrss_presence(package: dict, ctx: dict) -> List[AuditIssue]:
             )
         )
 
-    if not has_base:
+    if not is_rim_package and not any(s.get("price_level") == "base" for s in ssrss_list):
         issues.append(
             AuditIssue(
                 rule_code="CC-02-01",
@@ -41,3 +46,5 @@ def check_ssrss_presence(package: dict, ctx: dict) -> List[AuditIssue]:
         )
 
     return issues
+
+

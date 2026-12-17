@@ -261,8 +261,10 @@ def base_04_04_special_resources(package: dict, ctx: dict) -> List[AuditIssue]:
                     )
                 )
 
-        if pref in ("ФССЦПГ", "ТССЦПГ") or raw_code.upper().startswith(("ФССЦПГ", "ТССЦПГ", "ПЕРЕВОЗ")):
-            if work_type and work_type != "Перевозка" and res_type != "Transport":
+        # В XSD БИМ 3.01 у самостоятельных строк перевозки <Transport> штатно указан WorkType='Строительные',
+        # поэтому не считаем это несоответствием вида работ.
+        if (pref in ("ФССЦПГ", "ТССЦПГ") or raw_code.upper().startswith(("ФССЦПГ", "ТССЦПГ", "ПЕРЕВОЗ"))) and res_type != "Transport":
+            if work_type and work_type != "Перевозка":
                 issues.append(
                     AuditIssue(
                         rule_code="BASE-04-04",
@@ -282,6 +284,7 @@ def base_04_04_special_resources(package: dict, ctx: dict) -> List[AuditIssue]:
                         severity="Замечание",
                     )
                 )
+
 
         if res_type == "Equipment":
             if summary_type and summary_type != "Оборудование":

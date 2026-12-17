@@ -52,6 +52,12 @@ def _clean_subres_code(res: dict) -> str:
     stage=STAGE,
     group=GROUP,
 )
+@register_rule(
+    code="BASE-03-01",
+    name='Некорректное определение "открытых" позиций норматива в структуре xml-файла',
+    stage=STAGE,
+    group=GROUP,
+)
 def base_03_01_open_positions_xml(package: dict, ctx: dict) -> List[AuditIssue]:
     issues: List[AuditIssue] = []
 
@@ -60,7 +66,7 @@ def base_03_01_open_positions_xml(package: dict, ctx: dict) -> List[AuditIssue]:
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or lsr_fn
         items = lsr.get("items", [])
 
-        for idx, item in enumerate(items):
+        for item in items:
             if not item.get("is_work", True):
                 continue
             pos = str(item.get("num", ""))
@@ -71,49 +77,11 @@ def base_03_01_open_positions_xml(package: dict, ctx: dict) -> List[AuditIssue]:
                 r for r in resources
                 if r.get("is_unaccounted") and not r.get("is_refined_override")
             ]
-            refined_res = [r for r in resources if r.get("is_refined_override")]
-            linked_ids = {
-                str(r.get("id_resource_link") or "").strip()
-                for r in refined_res
-                if str(r.get("id_resource_link") or "").strip()
-            }
-            next_is_tc = (
-                idx + 1 < len(items)
-                and not items[idx + 1].get("is_work", True)
-                and str(items[idx + 1].get("code") or "").strip().upper().startswith(("ТЦ_", "ФСБЦ", "ФССЦ"))
-            )
 
             has_open_marker = any(
                 re.match(r"^\d{2}\.\d+\.\d{2}\.\d{2}$", _clean_subres_code(r)) or bool(r.get("id_resource"))
                 for r in unacc_res
             )
-
-            for u_res in unacc_res:
-                u_qty = flt(u_res.get("qty_per_unit") or u_res.get("norm_qty"))
-                if u_qty == 0.0:
-                    continue
-                u_id = str(u_res.get("id_resource") or "").strip()
-                is_linked = (u_id and u_id in linked_ids) or (not u_id and (bool(refined_res) or next_is_tc))
-                if not is_linked:
-                    issues.append(
-                        AuditIssue(
-                            rule_code="BASE-03-01",
-                            stage=STAGE,
-                            group=GROUP,
-                            filename=lsr_fn,
-                            doc_type="ЛСР",
-                            smeta_num=lsr_num,
-                            position=pos,
-                            check_name='Некорректное определение "открытых" позиций норматива в структуре xml-файла',
-                            description=(
-                                f"Открытая позиция {pos} ({code}) в ЛСР ({lsr_num}) содержит неучтенный ресурс "
-                                f"«{_clean_subres_code(u_res)}» (ID={u_id or '—'}), но к нему не привязан уточняющий ресурс."
-                            ),
-                            expected="Привязка уточняющего ресурса (ФСБЦ / ТЦ) по IDResourceLink",
-                            actual="Уточняющий ресурс не привязан",
-                            severity="Уведомление",
-                        )
-                    )
 
             db_norm = lookup_norm_for_item(lsr, item)
             if db_norm is not None:

@@ -74,151 +74,125 @@ def _iter_sections_with_items(lsr: dict):
             yield s_num, s_name, s_totals, s_items
 
 
-def _sum_section_items(items: List[dict]) -> Dict[str, float]:
-    """Суммирует показатели позиций раздела в базисном и текущем уровнях цен."""
-    acc = {
-        "mat_base": 0.0,
-        "mat_cur": 0.0,
-        "equip_base": 0.0,
-        "equip_cur": 0.0,
-        "tc_mat_base": 0.0,
-        "tc_mat_cur": 0.0,
-        "tc_equip_base": 0.0,
-        "tc_equip_cur": 0.0,
-        "mach_base": 0.0,
-        "mach_cur": 0.0,
-        "otm_surcharge_base": 0.0,
-        "otm_surcharge_cur": 0.0,
-        "nr_base": 0.0,
-        "nr_cur": 0.0,
-        "otm_base": 0.0,
-        "otm_cur": 0.0,
-        "ot_base": 0.0,
-        "ot_cur": 0.0,
-        "direct_base": 0.0,
-        "direct_cur": 0.0,
-        "sp_base": 0.0,
-        "sp_cur": 0.0,
-        "trans_base": 0.0,
-        "trans_cur": 0.0,
-        "fot_base": 0.0,
-        "fot_cur": 0.0,
-        "total_base": 0.0,
-        "total_cur": 0.0,
-        "building_cur": 0.0,
-        "mounting_cur": 0.0,
-        "equipment_cur": 0.0,
-        "other_cur": 0.0,
-    }
+def _sum_section_items(items: List[dict], sec_totals: dict | None = None, method: str = "БИМ") -> Dict[str, float]:
+    sec_totals = sec_totals or {}
+    is_rim = str(method or "").upper() == "РИМ"
+    acc = {k: 0.0 for k in (
+        "mat_base", "mat_cur", "equip_base", "equip_cur", "tc_mat_base", "tc_mat_cur",
+        "tc_equip_base", "tc_equip_cur", "mach_base", "mach_cur", "otm_surcharge_base",
+        "otm_surcharge_cur", "nr_base", "nr_cur", "otm_base", "otm_cur", "ot_base",
+        "ot_cur", "direct_base", "direct_cur", "sp_base", "sp_cur", "trans_base",
+        "trans_cur", "standalone_trans_base", "standalone_trans_cur", "fot_base",
+        "fot_cur", "total_base", "total_cur", "building_cur", "mounting_cur",
+        "equipment_cur", "other_cur"
+    )}
+    has_row_em_cur = has_row_mat_cur = False
+    pure_mat_base = embedded_trans_cur = 0.0
 
     for it in items:
         is_work = bool(it.get("is_work", True))
         code = str(it.get("code") or "").strip()
-        is_tc = _is_tc_code(code)
-        is_trans = _is_transport_item(it)
-        is_equip = _is_equipment_item(it)
+        is_tc, is_trans, is_equip = _is_tc_code(code), _is_transport_item(it), _is_equipment_item(it)
         res_type = str(it.get("res_type") or "").strip()
+        t_base, t_cur = _flt(it.get("total_base")), _flt(it.get("total_cur"))
 
-        t_base = _flt(it.get("total_base"))
-        t_cur = _flt(it.get("total_cur"))
+        nr_d = it.get("nr") if isinstance(it.get("nr"), dict) else {}
+        sp_d = it.get("sp") if isinstance(it.get("sp"), dict) else {}
+        nr_b, nr_c = _flt(nr_d.get("value_base") if nr_d else it.get("nr_base")), _flt(nr_d.get("value_cur") if nr_d else it.get("nr_cur"))
+        sp_b, sp_c = _flt(sp_d.get("value_base") if sp_d else it.get("sp_base")), _flt(sp_d.get("value_cur") if sp_d else it.get("sp_cur"))
+        ot_b, ot_c = _flt(it.get("ot_base")), _flt(it.get("ot_cur"))
+        otm_b, otm_c = _flt(it.get("otm_base")), _flt(it.get("otm_cur"))
 
-        nr_dict = it.get("nr") if isinstance(it.get("nr"), dict) else {}
-        sp_dict = it.get("sp") if isinstance(it.get("sp"), dict) else {}
-        nr_b = _flt(nr_dict.get("value_base") if nr_dict else it.get("nr_base"))
-        nr_c = _flt(nr_dict.get("value_cur") if nr_dict else it.get("nr_cur"))
-        sp_b = _flt(sp_dict.get("value_base") if sp_dict else it.get("sp_base"))
-        sp_c = _flt(sp_dict.get("value_cur") if sp_dict else it.get("sp_cur"))
-
-        ot_b = _flt(it.get("ot_base"))
-        ot_c = _flt(it.get("ot_cur"))
-        otm_b = _flt(it.get("otm_base"))
-        otm_c = _flt(it.get("otm_cur"))
-
-        acc["nr_base"] += nr_b
-        acc["nr_cur"] += nr_c
-        acc["sp_base"] += sp_b
-        acc["sp_cur"] += sp_c
-        acc["ot_base"] += ot_b
-        acc["ot_cur"] += ot_c
-        acc["otm_base"] += otm_b
-        acc["otm_cur"] += otm_c
-        acc["total_base"] += t_base
-        acc["total_cur"] += t_cur
+        for k, v in (("nr_base", nr_b), ("nr_cur", nr_c), ("sp_base", sp_b), ("sp_cur", sp_c),
+                     ("ot_base", ot_b), ("ot_cur", ot_c), ("otm_base", otm_b), ("otm_cur", otm_c),
+                     ("total_base", t_base), ("total_cur", t_cur)):
+            acc[k] += v
 
         for sc in it.get("machinist_surcharges") or []:
             acc["otm_surcharge_base"] += _flt(sc.get("total_base"))
             acc["otm_surcharge_cur"] += _flt(sc.get("total_cur") or sc.get("total"))
 
         if is_work:
-            mat_b = _flt(it.get("mat_base"))
-            mat_c = _flt(it.get("mat_cur"))
-            em_b = _flt(it.get("em_base"))
-            em_c = _flt(it.get("em_cur"))
+            mat_b, mat_c = _flt(it.get("mat_base")), _flt(it.get("mat_cur"))
+            em_b, em_c = _flt(it.get("em_base")), _flt(it.get("em_cur"))
+            has_row_em_cur = has_row_em_cur or (em_c > 0)
+            has_row_mat_cur = has_row_mat_cur or (mat_c > 0)
             dir_b = _flt(it.get("direct_base")) or (ot_b + em_b + mat_b)
             dir_c = _flt(it.get("direct_cur")) or (ot_c + em_c + mat_c)
 
             for sub_r in it.get("resources") or []:
                 if not sub_r.get("is_refined_override"):
                     continue
-                sub_mat_b = _flt(sub_r.get("total_base")) + _flt(sub_r.get("transport_base"))
-                sub_mat_c = _flt(sub_r.get("total_cur")) + _flt(sub_r.get("transport_cur"))
-                mat_b += sub_mat_b
-                mat_c += sub_mat_c
-                dir_b += sub_mat_b
-                dir_c += sub_mat_c
+                sub_tr_b, sub_tr_c = _flt(sub_r.get("transport_base")), _flt(sub_r.get("transport_cur"))
+                sub_mat_b = _flt(sub_r.get("total_base")) + sub_tr_b
+                sub_mat_c = _flt(sub_r.get("total_cur")) + sub_tr_c
+                mat_b += sub_mat_b; mat_c += sub_mat_c; dir_b += sub_mat_b; dir_c += sub_mat_c
+                embedded_trans_cur += sub_tr_c
+                acc["trans_base"] += sub_tr_b; acc["trans_cur"] += sub_tr_c
                 if _is_tc_code(str(sub_r.get("code") or "")):
-                    acc["tc_mat_base"] += sub_mat_b
-                    acc["tc_mat_cur"] += sub_mat_c
+                    acc["tc_mat_base"] += _flt(sub_r.get("total_base"))
+                    acc["tc_mat_cur"] += _flt(sub_r.get("total_cur"))
 
-
-            acc["mat_base"] += mat_b
-            acc["mat_cur"] += mat_c
-            acc["mach_base"] += em_b
-            acc["mach_cur"] += em_c
-            acc["direct_base"] += dir_b
-            acc["direct_cur"] += dir_c
-
+            pure_mat_base += mat_b
+            acc["mat_base"] += mat_b; acc["mat_cur"] += mat_c
+            acc["mach_base"] += em_b; acc["mach_cur"] += em_c
+            acc["direct_base"] += dir_b; acc["direct_cur"] += dir_c
         else:
+            tr_b, tr_c = _flt(it.get("transport_base")), _flt(it.get("transport_cur"))
+            if tr_b != 0.0 or tr_c != 0.0:
+                embedded_trans_cur += tr_c
+                acc["trans_base"] += tr_b; acc["trans_cur"] += tr_c
+                acc["total_base"] += tr_b; acc["total_cur"] += tr_c
+
             if is_trans:
-                acc["trans_base"] += t_base
-                acc["trans_cur"] += t_cur
-                acc["direct_base"] += t_base
-                acc["direct_cur"] += t_cur
+                acc["standalone_trans_base"] += t_base; acc["standalone_trans_cur"] += t_cur
+                acc["trans_base"] += t_base; acc["trans_cur"] += t_cur
+                acc["direct_base"] += t_base; acc["direct_cur"] += t_cur
+                if is_rim:
+                    acc["mat_cur"] += t_cur
             elif is_equip:
-                acc["equip_base"] += t_base
-                acc["equip_cur"] += t_cur
+                acc["equip_base"] += t_base; acc["equip_cur"] += t_cur
                 if is_tc:
-                    acc["tc_equip_base"] += t_base
-                    acc["tc_equip_cur"] += t_cur
+                    acc["tc_equip_base"] += t_base; acc["tc_equip_cur"] += t_cur
             elif res_type == "Machine":
-                acc["mach_base"] += t_base
-                acc["mach_cur"] += t_cur
-                acc["direct_base"] += t_base
-                acc["direct_cur"] += t_cur
+                has_row_em_cur = has_row_em_cur or (t_cur > 0)
+                acc["mach_base"] += t_base; acc["mach_cur"] += t_cur
+                acc["direct_base"] += t_base; acc["direct_cur"] += t_cur
             else:
-                acc["mat_base"] += t_base
-                acc["mat_cur"] += t_cur
-                acc["direct_base"] += t_base
-                acc["direct_cur"] += t_cur
+                has_row_mat_cur = has_row_mat_cur or (t_cur > 0)
+                pure_mat_base += t_base
+                acc["mat_base"] += t_base + tr_b; acc["mat_cur"] += t_cur + tr_c
+                acc["direct_base"] += t_base + tr_b; acc["direct_cur"] += t_cur + tr_c
                 if is_tc:
-                    acc["tc_mat_base"] += t_base
-                    acc["tc_mat_cur"] += t_cur
+                    acc["tc_mat_base"] += t_base; acc["tc_mat_cur"] += t_cur
 
-        # Распределение по видам работ
-        wt = str(it.get("work_type") or "").strip().lower()
-        st = str(it.get("summary_type") or "").strip().lower()
+        wt, st = str(it.get("work_type") or "").strip().lower(), str(it.get("summary_type") or "").strip().lower()
+        row_cur_sum = t_cur + _flt(it.get("transport_cur"))
         if is_equip or st == "оборудование" or "оборудован" in wt:
-            acc["equipment_cur"] += t_cur
-        elif "монтаж" in wt:
-            acc["mounting_cur"] += t_cur
-        elif "пусконалад" in wt or "пнр" in wt or "проч" in wt or is_trans:
-            acc["other_cur"] += t_cur
+            acc["equipment_cur"] += row_cur_sum
+        elif "монтаж" in wt or st == "монтажные":
+            acc["mounting_cur"] += row_cur_sum
+        elif "пусконалад" in wt or "пнр" in wt or "проч" in wt or st in ("прочее", "прочие"):
+            acc["other_cur"] += row_cur_sum
         else:
-            acc["building_cur"] += t_cur
+            acc["building_cur"] += row_cur_sum
+
+    if not is_rim:
+        mach_idx, mat_idx = _flt(sec_totals.get("mach_index")), _flt(sec_totals.get("mat_index"))
+        if not has_row_em_cur and acc["mach_base"] > 0 and mach_idx > 0:
+            acc["mach_cur"] = round(acc["mach_base"] * mach_idx, 2)
+        if not has_row_mat_cur and pure_mat_base > 0 and mat_idx > 0:
+            acc["mat_cur"] = round(round(pure_mat_base * mat_idx, 2) + embedded_trans_cur, 2)
+        if (not has_row_em_cur and mach_idx > 0) or (not has_row_mat_cur and mat_idx > 0):
+            acc["direct_cur"] = round(acc["ot_cur"] + acc["mach_cur"] + acc["mat_cur"] + acc["standalone_trans_cur"], 2)
+            acc["total_cur"] = round(acc["direct_cur"] + acc["nr_cur"] + acc["sp_cur"] + acc["equip_cur"], 2)
+            if acc["mounting_cur"] == 0.0 and acc["other_cur"] == 0.0 and acc["equipment_cur"] == 0.0:
+                acc["building_cur"] = acc["total_cur"]
 
     acc["fot_base"] = acc["ot_base"] + acc["otm_base"] + acc["otm_surcharge_base"]
     acc["fot_cur"] = acc["ot_cur"] + acc["otm_cur"] + acc["otm_surcharge_cur"]
     return {k: round(v, 2) for k, v in acc.items()}
+
 
 
 def _check_section_metric(
@@ -230,7 +204,8 @@ def _check_section_metric(
 ) -> List[AuditIssue]:
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
-        if str(lsr.get("method") or "").upper() == "РИМ" and calc_key.endswith("_base"):
+        method = str(lsr.get("method") or "БИМ").upper()
+        if method == "РИМ" and calc_key.endswith("_base"):
             continue
 
         fn = lsr.get("filename", "")
@@ -245,13 +220,63 @@ def _check_section_metric(
                 continue
 
             actual_val = _flt(s_totals[found_key])
-            calc_map = _sum_section_items(s_items)
+            calc_map = _sum_section_items(s_items, s_totals, method=method)
             expected_val = calc_map[calc_key]
+
+            if rule_code in ("CALC-03-23", "CALC-03-24") and method != "РИМ":
+                st_key = "standalone_trans_base" if rule_code == "CALC-03-23" else "standalone_trans_cur"
+                missing_tr = calc_map.get(st_key, 0.0)
+                if missing_tr > 0:
+                    issues.append(
+                        AuditIssue(
+                            rule_code=rule_code,
+                            stage=STAGE,
+                            group=GROUP,
+                            filename=fn,
+                            doc_type="ЛСР",
+                            smeta_num=lsr_num,
+                            position=f"Раздел {s_num}",
+                            check_name=check_name,
+                            description=f"Не указана стоимость перевозки в итогах по разделу ({s_num} {s_name[:60]}).",
+                            expected=f"{missing_tr:.2f} руб.",
+                            actual="-",
+                            severity="Замечание",
+                        )
+                    )
+                continue
 
             if actual_val == 0.0 and expected_val == 0.0:
                 continue
 
+
+            # В ГГЭ на уровне раздела в текущих ценах расхождение из-за строки перевозки не блокируется
+            if rule_code == "CALC-03-02" and method != "РИМ" and calc_map.get("standalone_trans_cur", 0.0) > 0:
+                if abs(actual_val - (expected_val + calc_map["standalone_trans_cur"])) <= RUB_TOLERANCE:
+                    continue
+
             if abs(actual_val - expected_val) > RUB_TOLERANCE:
+                if rule_code in ("CALC-03-23", "CALC-03-24") and method != "РИМ":
+                    st_key = "standalone_trans_base" if rule_code == "CALC-03-23" else "standalone_trans_cur"
+                    missing_tr = calc_map.get(st_key, 0.0)
+                    if missing_tr > 0:
+                        issues.append(
+                            AuditIssue(
+                                rule_code=rule_code,
+                                stage=STAGE,
+                                group=GROUP,
+                                filename=fn,
+                                doc_type="ЛСР",
+                                smeta_num=lsr_num,
+                                position=f"Раздел {s_num}",
+                                check_name=check_name,
+                                description=f"Не указана стоимость перевозки в итогах по разделу ({s_num} {s_name[:60]}).",
+                                expected=f"{missing_tr:.2f} руб.",
+                                actual="-",
+                                severity="Замечание",
+                            )
+                        )
+                    continue
+
                 issues.append(
                     AuditIssue(
                         rule_code=rule_code,
@@ -272,7 +297,6 @@ def _check_section_metric(
                     )
                 )
     return issues
-
 
 
 @register_rule(code="CALC-03-01", name="Проверка итоговой стоимости материалов по разделу в базисном уровне цен", stage=STAGE, group=GROUP)
@@ -441,7 +465,7 @@ def calc_03_29_sec_total_by_work_type(package: dict, ctx: dict) -> List[AuditIss
                 ("equipment_cur", ("equipment_cur", "equipment"), "оборудование"),
                 ("other_cur", ("other_cur", "other"), "прочие затраты"),
             )
-            calc_map = _sum_section_items(s_items)
+            calc_map = _sum_section_items(s_items, s_totals)
 
             for calc_k, keys, label in wt_fields:
                 fk = next((k for k in keys if k in s_totals and s_totals[k] is not None), None)

@@ -34,20 +34,22 @@ PNR_LEGACY_TO_CANONICAL = {
     "10-3-0": "3-300-01",
 }
 
-def normalize_resource_code(code: Optional[str]) -> str:
+
+SHORT_LABOR_CODE_RE = re.compile(r"^([14])-(\d)-(\d)$")
+
+
+def normalize_resource_code(raw_code: str) -> str:
     """
-    Приводит шифры персонала ПНР из формата ГРАНД-Сметы / ФЕР-2020 (1-6-0, 10-3-3)
-    к каноническому формату ФСНБ (2-100-06, 3-200-03) для корректного сопоставления с БД.
+    Приводит шифры затрат труда рабочих и машинистов из выгрузки ГГЭ
+    (например, '1-2-3', '1-2-9', '4-4-0') к формату справочника ФСНБ ('1-100-23', '1-100-29', '4-100-40').
     """
-    c = str(code or "").strip()
-    if not c:
-        return ""
-    if c in PNR_LEGACY_TO_CANONICAL:
-        return PNR_LEGACY_TO_CANONICAL[c]
-    m_grade = re.match(r"^1-(\d)-0$", c)
-    if m_grade:
-        return f"2-100-0{m_grade.group(1)}"
-    return c
+    code = str(raw_code or "").strip()
+    m = SHORT_LABOR_CODE_RE.match(code)
+    if m:
+        prefix, whole_grade, tenth_grade = m.groups()
+        return f"{prefix}-100-{whole_grade}{tenth_grade}"
+    return code
+
 
 def flt(val) -> float:
     if val is None or val == "":

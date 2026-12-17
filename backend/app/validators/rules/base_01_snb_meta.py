@@ -52,7 +52,7 @@ def base_01_01_invalid_indices(package: dict, ctx: dict) -> List[AuditIssue]:
                             severity="Ошибка",
                         )
                     )
-                elif ("РИМ" in method or "2022" in snb_type) and idx_val not in (0.0, 1.0):
+                elif method == "РИМ" and idx_val not in (0.0, 1.0):
                     issues.append(
                         AuditIssue(
                             rule_code="BASE-01-01",
@@ -72,7 +72,7 @@ def base_01_01_invalid_indices(package: dict, ctx: dict) -> List[AuditIssue]:
                             severity="Ошибка",
                         )
                     )
-    return issues
+
 
 
 @register_rule(

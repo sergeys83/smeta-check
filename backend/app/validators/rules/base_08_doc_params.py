@@ -34,8 +34,9 @@ NORM_PREFIX_TO_WORK_TYPE: Dict[str, Tuple[str, ...]] = {
 }
 
 # Сопоставление тега/префикса ресурса допустимым значениям WorkType в XML
+
 RES_TYPE_TO_WORK_TYPE: Dict[str, Tuple[str, ...]] = {
-    "Transport": ("перевозка",),
+    "Transport": ("перевозка", "строительные", "монтажные", "ремонтные"),
     "Equipment": ("оборудование",),
     "Material": ("строительные", "монтажные", "ремонтные", "пусконаладочные", "прочие"),
     "Machine": ("строительные", "монтажные", "ремонтные", "пусконаладочные", "прочие"),
@@ -428,7 +429,7 @@ def base_08_08_open_position_links(package: dict, ctx: dict) -> List[AuditIssue]
             if not it.get("is_work", True) and str(it.get("id_resource_link") or "").strip()
         }
 
-        for idx, item in enumerate(items):
+        for item in items:
             if not item.get("is_work", True):
                 continue
 
@@ -445,21 +446,19 @@ def base_08_08_open_position_links(package: dict, ctx: dict) -> List[AuditIssue]
             }
             all_linked_ids = global_linked_ids | local_linked_ids
 
-            # Проверяем только неучтенные ресурсы из <Cost><Resources>
+            # Проверяем все неучтенные ресурсы из <Cost><Resources> (включая позиции с расходом 0)
             for res in resources:
                 if res.get("is_refined_override") or not res.get("is_unaccounted"):
                     continue
 
                 r_code = str(res.get("code") or "").strip()
                 r_qty = _flt(res.get("qty_per_unit") or res.get("norm_qty"))
-                if r_qty == 0.0:
-                    continue
-
                 id_res = str(res.get("id_resource") or "").strip()
                 linked_pos = str(res.get("linked_item_num") or res.get("link_num") or "").strip()
 
                 if id_res:
                     if id_res not in all_linked_ids:
+                        sev = "Замечание" if r_qty > 0 else "Уведомление"
                         issues.append(
                             AuditIssue(
                                 rule_code="BASE-08-08",
@@ -471,12 +470,12 @@ def base_08_08_open_position_links(package: dict, ctx: dict) -> List[AuditIssue]
                                 position=pos,
                                 check_name="Проверка наличия ссылок на открытую позицию норматива ЛСР",
                                 description=(
-                                    f"Для неучтенного ресурса «{r_code}» (ID={id_res}) в открытой расценке {pos} ({code}) "
-                                    f"ЛСР ({lsr_num}) отсутствует привязка уточняющего ресурса (<IDResourceLink>)."
+                                    f'Не оформлена ссылка на "открытую" позицию норматива ({r_code}) '
+                                    f"в уточненных ресурсах в позиции ({pos})."
                                 ),
                                 expected="Привязка уточняющего ресурса по IDResourceLink",
                                 actual="Ссылка на позицию ресурса отсутствует",
-                                severity="Уведомление",
+                                severity=sev,
                             )
                         )
                 elif linked_pos:

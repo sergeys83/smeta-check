@@ -1,6 +1,8 @@
 import re
 from typing import Dict, List, Tuple
 from app.validators.engine import register_rule, AuditIssue
+from app.validators.rules.calc_03_lsr_section_totals import _sum_section_items
+
 
 STAGE = "Этап 3. Проверка расчетов"
 GROUP = "Проверка расчетов итогов по смете"
@@ -145,9 +147,11 @@ def _sum_estimate_items(items: List[dict]) -> Dict[str, float]:
                 acc["load_cur"] += t_cur
 
         # Прочие затраты (ПНР, прочие работы, перевозка)
-        if not is_equip and (is_pnr or "проч" in wt or "проч" in st or is_trans):
+        # Прочие затраты (без самостоятельной перевозки)
+        if not is_equip and not is_trans and (is_pnr or "проч" in wt or st in ("прочее", "прочие")):
             acc["other_base"] += t_base
             acc["other_cur"] += t_cur
+
 
         for sc in it.get("machinist_surcharges") or []:
             acc["otm_surcharge_base"] += _flt(sc.get("total_base"))
@@ -215,6 +219,29 @@ def _sum_estimate_items(items: List[dict]) -> Dict[str, float]:
     return {k: round(v, 2) for k, v in acc.items()}
 
 
+def _sum_lsr_with_sections(lsr: dict) -> Dict[str, float]:
+    method = str(lsr.get("method") or "БИМ").upper()
+    sections = lsr.get("sections")
+    if isinstance(sections, list) and sections:
+        total_acc: Dict[str, float] = {}
+        for sec in sections:
+            s_totals = sec.get("totals") if isinstance(sec.get("totals"), dict) else sec
+            s_items = sec.get("items") or []
+            if not s_items:
+                continue
+            s_map = _sum_section_items(s_items, s_totals, method=method)
+            for k, v in s_map.items():
+                total_acc[k] = round(total_acc.get(k, 0.0) + v, 2)
+        if total_acc:
+            flat_map = _sum_estimate_items(lsr.get("items") or [])
+            for k, v in flat_map.items():
+                total_acc.setdefault(k, v)
+            total_acc["no_trans_base"] = round(total_acc.get("total_base", 0.0) - total_acc.get("trans_base", 0.0), 2)
+            total_acc["no_trans_cur"] = round(total_acc.get("total_cur", 0.0) - total_acc.get("trans_cur", 0.0), 2)
+            return total_acc
+    return _sum_estimate_items(lsr.get("items") or [])
+
+
 def _check_estimate_metric(
     package: dict,
     rule_code: str,
@@ -230,27 +257,74 @@ def _check_estimate_metric(
         if not items:
             continue
 
+        method = str(lsr.get("method") or "БИМ").upper()
+        if method == "РИМ" and calc_key.endswith("_base"):
+            continue
+
         costs = lsr.get("costs") if isinstance(lsr.get("costs"), dict) else {}
         merged_totals = {**costs, **{k: v for k, v in lsr.items() if isinstance(v, (int, float))}}
-
         found_key = next((k for k in cost_keys if k in merged_totals and merged_totals[k] is not None), None)
         if found_key is None:
             continue
 
         actual_val = _flt(merged_totals[found_key])
-        calc_map = _sum_estimate_items(items)
+        calc_map = _sum_lsr_with_sections(lsr)
         expected_val = calc_map[calc_key]
 
-        if actual_val == 0.0 and expected_val == 0.0:
+        if rule_code in ("CALC-04-31", "CALC-04-32") and method != "РИМ":
+            st_key = "standalone_trans_base" if rule_code == "CALC-04-31" else "standalone_trans_cur"
+            missing_tr = calc_map.get(st_key, 0.0)
+            if missing_tr > 0:
+                fn = lsr.get("filename", "")
+                lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
+                issues.append(
+                    AuditIssue(
+                        rule_code=rule_code,
+                        stage=STAGE,
+                        group=GROUP,
+                        filename=fn,
+                        doc_type="ЛСР",
+                        smeta_num=lsr_num,
+                        position="Итоги по смете",
+                        check_name=check_name,
+                        description=f"Не указана итоговая стоимость перевозки по смете ({lsr_num}).",
+                        expected=f"{missing_tr:.2f} {unit_label}",
+                        actual="-",
+                        severity="Замечание",
+                    )
+                )
             continue
-  # В РИМ тег <PriceBase> в итогах сметы необязателен (minOccurs="0"):
-        # если он не выгружен в шапку (0.0), не считаем это ошибкой расхождения
-        if str(lsr.get("method") or "").upper() == "РИМ" and calc_key.endswith("_base"):
-            continue       
+
+        if (actual_val == 0.0 and expected_val == 0.0) or (rule_code in ("CALC-04-03", "CALC-04-04") and actual_val == 0.0):
+            continue
+
 
         if abs(actual_val - expected_val) > tol:
             fn = lsr.get("filename", "")
             lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
+
+            if rule_code in ("CALC-04-31", "CALC-04-32") and method != "РИМ":
+                st_key = "standalone_trans_base" if rule_code == "CALC-04-31" else "standalone_trans_cur"
+                missing_tr = calc_map.get(st_key, 0.0)
+                if missing_tr > 0:
+                    issues.append(
+                        AuditIssue(
+                            rule_code=rule_code,
+                            stage=STAGE,
+                            group=GROUP,
+                            filename=fn,
+                            doc_type="ЛСР",
+                            smeta_num=lsr_num,
+                            position="Итоги по смете",
+                            check_name=check_name,
+                            description=f"Не указана итоговая стоимость перевозки по смете ({lsr_num}).",
+                            expected=f"{missing_tr:.2f} {unit_label}",
+                            actual="-",
+                            severity="Замечание",
+                        )
+                    )
+                continue
+
             issues.append(
                 AuditIssue(
                     rule_code=rule_code,

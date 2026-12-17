@@ -52,12 +52,7 @@ def _short_num(raw_num: str, filename: str) -> str:
     return raw_num.strip()
 
 
-def _get_tag_value(parent: etree._Element | None, tag_name: str, price_kind: str = "current") -> float:
-    """
-    Извлекает числовое значение из тега:
-    - РИМ / ОСР / ССР: <Tag>123.45</Tag> или <Tag><Total>123.45</Total></Tag>
-    - БИМ: <Tag><Total><PriceBase>10.0</PriceBase><PriceCurrent>123.45</PriceCurrent></Total></Tag>
-    """
+def _get_tag_value(parent: etree._Element | None, tag_name: str, price_kind: str = "current", allow_plain_for_base: bool = False) -> float:
     if parent is None:
         return 0.0
     price_tag = "PriceBase" if price_kind == "base" else "PriceCurrent"
@@ -71,6 +66,9 @@ def _get_tag_value(parent: etree._Element | None, tag_name: str, price_kind: str
         if bim_direct and bim_direct[0].strip():
             return _flt(bim_direct[0])
 
+        if price_kind == "base" and not allow_plain_for_base:
+            continue
+
         total_child = node.xpath("./*[local-name()='Total']/text()")
         if total_child and total_child[0].strip():
             return _flt(total_child[0])
@@ -78,6 +76,7 @@ def _get_tag_value(parent: etree._Element | None, tag_name: str, price_kind: str
         if node.text and node.text.strip():
             return _flt(node.text)
     return 0.0
+
 
 
 def _extract_item_indices(node: etree._Element | None) -> tuple[list[dict], dict[str, float]]:
@@ -203,8 +202,8 @@ def _extract_lsr_costs(root: etree._Element) -> dict:
     idle_base_rub = _get_tag_value(price_block, "Idle", "base") or _get_tag_value(root, "Idle", "base")
     load_cur_rub = _get_tag_value(price_block, "UnderLoad", "current") or _get_tag_value(price_block, "Load", "current")
 
-    no_trans_base = _pair_any(("TotalWithoutTransport", "WithoutTransport", "Price"), "base")
-    no_trans_cur = _pair_any(("TotalWithoutTransport", "WithoutTransport", "Price"), "current")
+    no_trans_base = _pair_any(("TotalWithoutTransport", "WithoutTransport"), "base")
+    no_trans_cur = _pair_any(("TotalWithoutTransport", "WithoutTransport"), "current")
 
     mat_base = _pair_any(("Materials",), "base")
     mat_cur = _pair_any(("Materials",), "current")
@@ -314,6 +313,8 @@ def _extract_section_totals(sec_node: etree._Element) -> dict:
     price_block = sp_nodes[0] if sp_nodes else sec_node
     sum_nodes = price_block.xpath("./*[local-name()='Summary']")
     block = sum_nodes[0] if sum_nodes else price_block
+    bld_nodes = price_block.xpath("./*[local-name()='Building']")
+    bld_block = bld_nodes[0] if bld_nodes else block
 
     def _pair_val(tag_names: tuple[str, ...], kind: str) -> float:
         alt_p_tag = "Base" if kind == "base" else "Current"
@@ -326,6 +327,15 @@ def _extract_section_totals(sec_node: etree._Element) -> dict:
                 if v_alt != 0.0:
                     return v_alt
         return 0.0
+
+    mach_idx = _flt(
+        _txt(bld_block, "./*[local-name()='Machines']/*[local-name()='PriceIndex']/*[local-name()='Final']")
+        or _txt(bld_block, "./*[local-name()='Machines']/*[local-name()='PriceIndex']/*[local-name()='Value']")
+    )
+    mat_idx = _flt(
+        _txt(bld_block, "./*[local-name()='Materials']/*[local-name()='Price']/*[local-name()='PriceIndex']/*[local-name()='Final']")
+        or _txt(bld_block, "./*[local-name()='Materials']/*[local-name()='Price']/*[local-name()='PriceIndex']/*[local-name()='Value']")
+    )
 
     return {
         "total_base": _get_tag_value(price_block, "Total", "base") or _pair_val(("Total",), "base"),
@@ -362,7 +372,10 @@ def _extract_section_totals(sec_node: etree._Element) -> dict:
         "tc_mat_cur": _pair_val(("MaterialsTC", "TCMaterials"), "current"),
         "tc_equip_base": _pair_val(("EquipmentTC", "TCEquipment"), "base"),
         "tc_equip_cur": _pair_val(("EquipmentTC", "TCEquipment"), "current"),
+        "mach_index": mach_idx,
+        "mat_index": mat_idx,
     }
+
 
 def _extract_item_totals(item: etree._Element) -> tuple[float, float]:
     """Извлекает (total_base, total_cur) для позиции ЛСР (с учетом структуры БИМ и РИМ 3.01)."""
@@ -410,6 +423,28 @@ def _extract_item_totals(item: etree._Element) -> tuple[float, float]:
 
     return total_base, total_cur
 
+def _extract_res_coeffs(res_node: etree._Element | None, item_node: etree._Element | None = None) -> tuple[float, float]:
+    """Возвращает (coeff_price, coeff_qty) из <Coefficients><Final> ресурса по XSD БИМ и РИМ 3.01."""
+    coeff_price = 1.0
+    coeff_qty = 1.0
+    for src in (res_node, item_node):
+        if src is None:
+            continue
+        vals = src.xpath("./*[local-name()='Coefficients']/*[local-name()='Final']/*[local-name()='Values']/*[local-name()='Value']")
+        if vals:
+            for v in vals:
+                target = _txt(v, "./*[local-name()='Target']").lower()
+                c_val = _flt(_txt(v, "./*[local-name()='CoefValue']"))
+                if c_val <= 0:
+                    continue
+                if "стоим" in target:
+                    coeff_price = c_val
+                elif "расход" in target:
+                    coeff_qty = c_val
+                else:
+                    coeff_price = c_val
+            break
+    return coeff_price, coeff_qty
 
 
 def _parse_lsr_item(
@@ -510,11 +545,7 @@ def _parse_lsr_item(
 
             is_unacc = parent_tag == "Resources"
             is_refined_override = is_unacc and grandparent_tag == "Item"
-            sr_coeff = _flt(
-                _txt(sub_res, ".//*[local-name()='Coefficients']/*[local-name()='Final']//*[local-name()='CoefValue']")
-                or _txt(sub_res, ".//*[local-name()='Coefficients']/*[local-name()='Final']")
-                or _txt(sub_res, "./*[local-name()='Coeff']")
-            )
+            sr_coeff_price, sr_coeff_qty = _extract_res_coeffs(sub_res)
 
             sub_resources.append({
                 "res_type": sr_tag,
@@ -527,7 +558,9 @@ def _parse_lsr_item(
                 "qty": _flt(_txt(sub_res, "./*[local-name()='ConsumptionTotal']") or _txt(sub_res, "./*[local-name()='Consumption']")),
                 "price_base_unit": _flt(_txt(sub_res, "./*[local-name()='PricePerUnitBase']")),
                 "price_cur_unit": _flt(_txt(sub_res, "./*[local-name()='PricePerUnitCur']")),
-                "coeff_val": sr_coeff if sr_coeff > 0 else 1.0,
+                "coeff_val": sr_coeff_price,
+                "coeff_price": sr_coeff_price,
+                "coeff_qty": sr_coeff_qty,
                 "total_base": _flt(_txt(sub_res, "./*[local-name()='PriceTotalBase']")),
                 "total_cur": _flt(_txt(sub_res, "./*[local-name()='PriceTotalCur']")),
                 "is_unaccounted": is_unacc,
@@ -627,11 +660,21 @@ def _parse_lsr_item(
         or _txt(res_node, "./*[local-name()='Consumption']")
         or _txt(res_node, "./*[local-name()='Quantity']")
     )
+  
     price_base_unit = _flt(_txt(res_node, "./*[local-name()='PricePerUnitBase']"))
     price_cur_unit = _flt(_txt(res_node, "./*[local-name()='PricePerUnitCur']"))
 
-    t_base = total_base or _flt(_txt(res_node, "./*[local-name()='PriceTotalBase']"))
-    t_cur = total_cur or _flt(_txt(res_node, "./*[local-name()='PriceTotalCur']"))
+    res_trans_base = 0.0
+    res_trans_cur = 0.0
+    for tr_node in res_node.xpath("./*[local-name()='Transport']"):
+        res_trans_base += _flt(_txt(tr_node, "./*[local-name()='PriceTotalBase']"))
+        res_trans_cur += _flt(_txt(tr_node, "./*[local-name()='PriceTotalCur']"))
+
+    res_price_total_base = _flt(_txt(res_node, "./*[local-name()='PriceTotalBase']"))
+    res_price_total_cur = _flt(_txt(res_node, "./*[local-name()='PriceTotalCur']"))
+
+    t_base = res_price_total_base if res_price_total_base != 0.0 else total_base
+    t_cur = res_price_total_cur if res_price_total_cur != 0.0 else total_cur
 
     res_idx_list, res_idx_map = _extract_item_indices(res_node)
     merged_idx_list = res_idx_list or indices_list
@@ -654,6 +697,7 @@ def _parse_lsr_item(
             if m_pref and m_code and not m_code.startswith(m_pref)
             else (m_code or m_pref)
         )
+        m_coeff_price, m_coeff_qty = _extract_res_coeffs(mach_node)
         machinist_info = {
             "code": m_full,
             "name": _txt(mach_node, "./*[local-name()='Name']"),
@@ -664,14 +708,15 @@ def _parse_lsr_item(
             "unit": _txt(mach_node, "./*[local-name()='Unit']"),
             "price_base_unit": _flt(_txt(mach_node, "./*[local-name()='PricePerUnitBase']")),
             "price_cur_unit": _flt(_txt(mach_node, "./*[local-name()='PricePerUnitCur']")),
+            "total_base": _flt(_txt(mach_node, "./*[local-name()='PriceTotalBase']")),
+            "total_cur": _flt(_txt(mach_node, "./*[local-name()='PriceTotalCur']")),
+            "coeff_price": m_coeff_price,
+            "coeff_qty": m_coeff_qty,
         }
 
-    res_coeff = _flt(
-        _txt(res_node, ".//*[local-name()='Coefficients']/*[local-name()='Final']//*[local-name()='CoefValue']")
-        or _txt(res_node, ".//*[local-name()='Coefficients']/*[local-name()='Final']")
-        or _txt(item, ".//*[local-name()='Coefficients']/*[local-name()='Final']//*[local-name()='CoefValue']")
-        or _txt(item, ".//*[local-name()='Coefficients']/*[local-name()='Final']")
-    )
+
+    res_coeff_price, res_coeff_qty = _extract_res_coeffs(res_node, item)
+
     id_res_link = (
         _txt(res_node, "./*[local-name()='LinkResource']/*[local-name()='IDResourceLink']")
         or _txt(item, "./*[local-name()='LinkResource']/*[local-name()='IDResourceLink']")
@@ -693,9 +738,15 @@ def _parse_lsr_item(
         "qty_per_unit": qty_per_unit,
         "price_base_unit": price_base_unit,
         "price_cur_unit": price_cur_unit,
-        "coeff_val": res_coeff if res_coeff > 0 else 1.0,
+        "coeff_val": res_coeff_price,
+        "coeff_price": res_coeff_price,
+        "coeff_qty": res_coeff_qty,
         "total_base": t_base,
         "total_cur": t_cur,
+        "item_total_base": total_base,
+        "item_total_cur": total_cur,
+        "transport_base": round(res_trans_base, 2),
+        "transport_cur": round(res_trans_cur, 2),
         "indices": merged_idx_list,
         "indices_map": merged_idx_map,
         "index_val": res_single_idx,
@@ -714,6 +765,7 @@ def _parse_lsr_item(
         "machinist": machinist_info,
         "resources": [],
     }
+
 
 
 def _extract_construction_and_object(root: etree._Element, doc_type: str) -> tuple[str, str]:
@@ -1005,6 +1057,7 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
         }
 
     # 3. КОНЪЮНКТУРНЫЙ АНАЛИЗ (КАЦ / КА)
+    # 3. КОНЪЮНКТУРНЫЙ АНАЛИЗ (КАЦ / КА)
     if doc_type == "КА":
         ka_price_date = (
             _txt(root, ".//*[local-name()='PriceDate']")
@@ -1012,11 +1065,13 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
             or _txt(root, "./*[local-name()='Date']")
         )
         items = []
-        kac_items = root.xpath("./*[local-name()='Items']/*[local-name()='Item']")
-        if not kac_items:
-            kac_items = root.xpath(".//*[local-name()='Sections']/*[local-name()='Section']/*[local-name()='Items']/*[local-name()='Item']")
+        kac_items = (
+            root.xpath("./*[local-name()='Items']/*[local-name()='Item' or local-name()='ItemFSBC']")
+            or root.xpath(".//*[local-name()='Sections']/*[local-name()='Section' or local-name()='SectionFSBC']/*[local-name()='Items']/*[local-name()='Item' or local-name()='ItemFSBC']")
+        )
 
         for item in kac_items:
+            is_fsbc = etree.QName(item).localname == "ItemFSBC"
             offers = []
             for off in item.xpath("./*[local-name()='Offer']"):
                 link_files = [
@@ -1037,7 +1092,7 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
                     "offer_without_vat": _flt(_txt(off, "./*[local-name()='OfferPrice']/*[local-name()='OfferWithoutVAT']")),
                     "estimate_without_vat": _flt(_txt(off, "./*[local-name()='OfferPrice']/*[local-name()='EstimateWithoutVAT']")),
                     "link_files": link_files,
-                    "is_winner": is_win_str == "true",
+                    "is_winner": True if is_fsbc else (is_win_str == "true"),
                 })
 
             winner_offer = next((o for o in offers if o["is_winner"]), None)
@@ -1051,6 +1106,7 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
                 "name": _txt(item, "./*[local-name()='Name']"),
                 "unit": _txt(item, "./*[local-name()='Unit']"),
                 "res_type": _txt(item, "./*[local-name()='Type']"),
+                "is_fsbc": is_fsbc,
                 "offers_count": len(offers),
                 "offers": offers,
                 "winner_offer": winner_offer,
@@ -1069,6 +1125,7 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
             **header_meta,
             "items": items,
         }
+
 
     # 4. ПОЯСНИТЕЛЬНАЯ ЗАПИСКА (ПЗ СД)
     if doc_type == "ПЗ СД":

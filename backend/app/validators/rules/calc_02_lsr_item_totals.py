@@ -334,12 +334,20 @@ def calc_02_05_norm_position_total_current(package: dict, ctx: dict) -> List[Aud
             if not item.get("is_work", True):
                 continue
 
+            em_b = _flt(item.get("em_base"))
+            mat_b = _flt(item.get("mat_base"))
+            em_c = _flt(item.get("em_cur"))
+            mat_c = _flt(item.get("mat_cur"))
+
+            # В комбинированном БИМ машины и материалы индексируются в итогах раздела,
+            # поэтому в <Cost><Totals><Current> позиции присутствуют только ОТ, НР и СП.
+            if (em_b > 0 and em_c == 0.0) or (mat_b > 0 and mat_c == 0.0):
+                continue
+
             total_cur = _flt(item.get("total_cur"))
             direct_cur = _flt(item.get("direct_cur"))
             if direct_cur == 0.0:
                 ot_c = _flt(item.get("ot_cur"))
-                em_c = _flt(item.get("em_cur"))
-                mat_c = _flt(item.get("mat_cur"))
                 if ot_c > 0 or em_c > 0 or mat_c > 0:
                     direct_cur = round(ot_c + em_c + mat_c, 2)
 
@@ -372,7 +380,6 @@ def calc_02_05_norm_position_total_current(package: dict, ctx: dict) -> List[Aud
                 )
     return issues
 
-
 @register_rule(
     code="CALC-02-06",
     name="Проверка расчета стоимости ресурса в текущем уровне цен",
@@ -381,8 +388,8 @@ def calc_02_05_norm_position_total_current(package: dict, ctx: dict) -> List[Aud
 )
 def calc_02_06_resource_current_cost(package: dict, ctx: dict) -> List[AuditIssue]:
     """
-    Проверяет расчет стоимости ресурсной позиции в текущем уровне цен:
-    Итого_тек = Расход_общий * Цена_за_ед_тек (с учетом коэффициентов при наличии).
+    Проверяет расчет стоимости ресурсной позиции в текущем уровне цен (БИМ и РИМ 3.01):
+    PriceTotalCur = ConsumptionTotal * PricePerUnitCur * Coefficients.Final.
     """
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
@@ -396,7 +403,7 @@ def calc_02_06_resource_current_cost(package: dict, ctx: dict) -> List[AuditIssu
             qty = _flt(item.get("qty"))
             price_cur = _flt(item.get("price_cur_unit"))
             total_cur = _flt(item.get("total_cur"))
-            coeff = _flt(item.get("coeff_cur")) or 1.0
+            coeff = _flt(item.get("coeff_val") or item.get("coeff_cur")) or 1.0
 
             if qty <= 0 or price_cur <= 0 or total_cur <= 0:
                 continue
@@ -417,7 +424,8 @@ def calc_02_06_resource_current_cost(package: dict, ctx: dict) -> List[AuditIssu
                         check_name="Проверка расчета стоимости ресурса в текущем уровне цен",
                         description=(
                             f"В ресурсной позиции {pos} ({code}) ЛСР ({lsr_num}) стоимость в текущем уровне цен "
-                            f"({total_cur:.2f} руб.) не соответствует произведению расхода ({qty:g}) и цены ({price_cur:.2f} руб.)."
+                            f"({total_cur:.2f} руб.) не соответствует произведению расхода ({qty:g}), "
+                            f"цены ({price_cur:.2f} руб.) и коэффициента ({coeff:g})."
                         ),
                         expected=f"{expected_cur:.2f} руб.",
                         actual=f"{total_cur:.2f} руб.",
@@ -435,8 +443,8 @@ def calc_02_06_resource_current_cost(package: dict, ctx: dict) -> List[AuditIssu
 )
 def calc_02_07_frsn_resource_base_cost_by_price(package: dict, ctx: dict) -> List[AuditIssue]:
     """
-    Первая из двух проверок стоимости ресурса ФРСН в базисном уровне цен:
-    Итого_баз = Расход_общий * Цена_за_ед_баз.
+    Проверяет стоимость ресурса ФРСН в базисном уровне цен (БИМ 3.01):
+    PriceTotalBase = ConsumptionTotal * PricePerUnitBase * Coefficients.Final.
     """
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
@@ -457,7 +465,7 @@ def calc_02_07_frsn_resource_base_cost_by_price(package: dict, ctx: dict) -> Lis
             qty = _flt(item.get("qty"))
             price_base = _flt(item.get("price_base_unit"))
             total_base = _flt(item.get("total_base"))
-            coeff = _flt(item.get("coeff_base")) or 1.0
+            coeff = _flt(item.get("coeff_val") or item.get("coeff_base")) or 1.0
 
             if qty <= 0 or price_base <= 0 or total_base <= 0:
                 continue
@@ -477,7 +485,8 @@ def calc_02_07_frsn_resource_base_cost_by_price(package: dict, ctx: dict) -> Lis
                         check_name="Проверка расчета стоимости ресурса ФРСН в базисном уровне цен",
                         description=(
                             f"В ресурсной позиции {pos} ({code}) ЛСР ({lsr_num}) базисная стоимость "
-                            f"({total_base:.2f} руб.) не соответствует произведению расхода ({qty:g}) и базисной цены ({price_base:.2f} руб.)."
+                            f"({total_base:.2f} руб.) не соответствует произведению расхода ({qty:g}), "
+                            f"базисной цены ({price_base:.2f} руб.) и коэффициента ({coeff:g})."
                         ),
                         expected=f"{expected_base:.2f} руб.",
                         actual=f"{total_base:.2f} руб.",
@@ -485,6 +494,7 @@ def calc_02_07_frsn_resource_base_cost_by_price(package: dict, ctx: dict) -> Lis
                     )
                 )
     return issues
+
 
 
 @register_rule(

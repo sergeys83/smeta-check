@@ -66,7 +66,7 @@ export interface DocItem {
 }
 
 export interface PackageDocument {
-  doc_type: "ЛСР" | "ОСР" | "ССРСС" | "ВОР" | "КА" | string;
+  doc_type: "ЛСР" | "ОСР" | "ССРСС" | "ВОР" | "КА" | "ПЗ сметная" | "ПЗ проектная" | string;
   method?: string; // для ЛСР: БИМ | РИМ
   filename: string;
   short_num?: string;
@@ -76,6 +76,44 @@ export interface PackageDocument {
   price_level?: string;
   costs?: DocCosts;
   items?: DocItem[];
+  pz?: PzData;
+  project_documents?: PzProjectDocument[];
+  not_parsed?: boolean; // ПЗ проектная: содержимое не разбирается
+}
+
+/** Проектный документ в составе ПЗ (ProjectDocumentationContent/ProjectDocument). */
+export interface PzProjectDocument {
+  guid?: string;
+  doc_type?: string;
+  doc_code?: string;
+  doc_name?: string;
+  filename?: string;
+  total_cost?: number;
+}
+
+/** Структурированные данные Пояснительной записки к сметной документации. */
+export interface PzData {
+  object?: {
+    kind?: string;
+    name?: string;
+    construction_type?: string;
+    address?: Record<string, string>;
+    functions_note?: string;
+    functions_class?: string;
+    tei?: { name: string; measure: string; value: string; old_value?: string; unit_cost?: number; main: boolean }[];
+    resources?: { name: string; measure: string; value: string }[];
+  };
+  finance_sources?: { kind: string; level: string; ratio?: number }[];
+  legal?: { group: string; name: string; norm_type?: string; num?: string; date?: string; orders?: string; rate?: string; item_number?: string }[];
+  coefficients?: { name: string; reason?: string; values: Record<string, string> }[];
+  basic_price_level?: string;
+  current_price_level?: string;
+  calculation_method?: string;
+  cost_summary?: Record<string, number>;
+  signatures?: { compose?: { name?: string; position?: string }; verify?: { name?: string; position?: string } };
+  is_correction?: boolean;
+  designer_note?: string[];
+  project_documents?: PzProjectDocument[];
 }
 
 export interface AuditSummary {

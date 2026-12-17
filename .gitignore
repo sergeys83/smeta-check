@@ -1,19 +1,19 @@
-# Виртуальное окружение Python (оно весит много и создается заново на каждом ПК)
-venv/
-.venv/
-__pycache__/
-
-# Секретные ключи и настройки
-.env
-
-# Локальная база данных и загруженные пользователями сметы
-*.db
-*.sqlite3
-uploads/
-infra/
-
 frontend/node/
 frontend/node_modules/
 frontend/.next/
 frontend/*.bat
 backend/venv/
+
+# Файлы IDE не хранятся в репозитории
+.idea/
+.vscode/
+
+# Артефакт standalone-сборки Next.js (генерируется автоматически при сборке)
+frontend/server.js
+
+infra/
+*.env
+*__pycache__
+*.patch
+*.db
+*uploads

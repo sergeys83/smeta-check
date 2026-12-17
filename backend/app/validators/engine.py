@@ -119,8 +119,8 @@ def validate_package_xsd(raw_files: list[tuple[str, bytes]]) -> List[AuditIssue]
         "КА": "КА",
         "ВОР": "ВОР",
         "Ведомость объемов работ": "ВОР",
-        "ПЗ": "ПЗ СД",
-        "Пояснительная записка": "ПЗ СД",
+        "ПЗ": "ПЗ сметная",
+        "Пояснительная записка": "ПЗ сметная",
     }
 
     for filename, raw in _unpack_xml_files(raw_files):
@@ -160,6 +160,12 @@ def validate_package_xsd(raw_files: list[tuple[str, bytes]]) -> List[AuditIssue]
         file_ver = "".join(root.xpath(".//*[local-name()='Meta']/*[local-name()='File']/*[local-name()='Version']/text()")).strip()
         method = ("БИМ" if root.xpath(".//*[local-name()='IndexType']") else "РИМ") if meta_type == "ЛС" else ""
         doc_type = type_map.get(meta_type, "")
+
+        if doc_type == "ПЗ сметная":
+            # ПЗ проектной документации (без блока ExplanatoryNoteEstimate) в обработчик не включаем
+            schema_loc = " ".join(str(v) for v in root.attrib.values())
+            if not root.xpath("./*[local-name()='ExplanatoryNoteEstimate']") and "ExplanatoryNoteEstimate" not in schema_loc:
+                continue
 
         key = (meta_type, method if meta_type == "ЛС" else "")
         schema_entry = ACTIVE_XSD_SCHEMAS.get(key)

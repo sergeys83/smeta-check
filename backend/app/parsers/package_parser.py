@@ -779,7 +779,7 @@ def _extract_construction_and_object(root: etree._Element, doc_type: str) -> tup
         )
         return const_name, obj_name
 
-    if doc_type == "ПЗ СД":
+    if doc_type in ("ПЗ СД", "ПЗ сметная", "ПЗ проектная"):
         obj_name = (
             _txt(root, "./*[local-name()='ObjectDescription']/*/*[local-name()='Name']")
             or _txt(root, ".//*[local-name()='Object']/*[local-name()='Name']")
@@ -855,8 +855,278 @@ def _extract_common_header_meta(root: etree._Element) -> dict:
 
 
 
+CONSTRUCTION_TYPE_MAP = {
+    "1": "Строительство",
+    "2": "Реконструкция",
+    "3": "Капитальный ремонт",
+    "4": "Снос",
+    "5": "Сохранение объекта культурного наследия",
+}
+
+LEGAL_GROUP_MAP = {
+    "Main": "Основные нормативы",
+    "Metodology": "Методики",
+    "Overheads": "Накладные расходы",
+    "Profits": "Сметная прибыль",
+    "Indexes": "Индексы",
+    "Industry": "Отраслевые нормативы",
+    "Other": "Прочие нормативы",
+}
+
+
+def _price_level_str(node):
+    """TPriceLevel -> строка вида '01.04.2026' или 'II кв. 2026'."""
+    if node is None:
+        return ""
+    y = _txt(node, "./*[local-name()='Year']")
+    if not y:
+        return ""
+    m = _txt(node, "./*[local-name()='Month']")
+    q = _txt(node, "./*[local-name()='Quarter']")
+    d = _txt(node, "./*[local-name()='Day']")
+    if d and m:
+        return "%02d.%02d.%s" % (int(d), int(m), y)
+    if q:
+        romans = {"1": "I", "2": "II", "3": "III", "4": "IV"}
+        return "%s кв. %s" % (romans.get(q, q), y)
+    if m:
+        return "%02d.%s" % (int(m), y)
+    return y
+
+
+def _extract_pz_object(root):
+    """Извлекает ObjectDescription ПЗ (NonIndustrialObject / IndustrialObject / LinearObject)."""
+    obj_nodes = root.xpath(
+        ".//*[local-name()='ObjectDescription']/*[local-name()='NonIndustrialObject' "
+        "or local-name()='IndustrialObject' or local-name()='LinearObject']"
+    )
+    obj = obj_nodes[0] if obj_nodes else None
+    if obj is None:
+        return {}
+
+    tei_list = []
+    for is_main, xp in ((True, "MainTEI"), (False, "AdditionalTEI")):
+        for t in obj.xpath("./*[local-name()='%s']" % xp):
+            tei_list.append({
+                "name": _txt(t, "./*[local-name()='Name']"),
+                "measure": _txt(t, "./*[local-name()='Measure']"),
+                "value": _txt(t, "./*[local-name()='Value']"),
+                "old_value": _txt(t, "./*[local-name()='OldValue']"),
+                "unit_cost": _flt(_txt(t, "./*[local-name()='UnitCost']")),
+                "main": is_main,
+            })
+
+    addr = obj.xpath("./*[local-name()='Address'] | ./*[local-name()='ObjectAddress']")
+    addr_node = addr[0] if addr else None
+
+    def _a(xp):
+        return _txt(addr_node, xp) if addr_node is not None else ""
+
+    resources = [
+        {
+            "name": _txt(rs, "./*[local-name()='Name']"),
+            "measure": _txt(rs, "./*[local-name()='Measure']"),
+            "value": _txt(rs, "./*[local-name()='Value']"),
+        }
+        for rs in obj.xpath(".//*[local-name()='Resources']/*[local-name()='Resource']")
+    ]
+
+    # Части сложного объекта (ObjectParts/ObjectPart) — для перекрестных проверок PX-02
+    parts = [
+        {
+            "name": _txt(p, "./*[local-name()='Name']"),
+            "measure": _txt(p, "./*[local-name()='Measure']"),
+            "value": _txt(p, "./*[local-name()='Value']"),
+        }
+        for p in obj.xpath("./*[local-name()='ObjectParts']/*[local-name()='ObjectPart']")
+    ]
+
+    construction_type_raw = _txt(obj, "./*[local-name()='ConstructionType']")
+    obj_kind = etree.QName(obj).localname
+    kind_label = {
+        "NonIndustrialObject": "Объект непроизводственного назначения",
+        "IndustrialObject": "Объект производственного назначения",
+        "LinearObject": "Линейный объект",
+    }.get(obj_kind, "")
+
+    return {
+        "kind": kind_label,
+        "name": _txt(obj, "./*[local-name()='Name']"),
+        "construction_type": CONSTRUCTION_TYPE_MAP.get(construction_type_raw, construction_type_raw),
+        "address": {
+            "region": _a("./*[local-name()='Region']"),
+            "district": _a("./*[local-name()='District']"),
+            "city": _a("./*[local-name()='City']"),
+            "settlement": _a("./*[local-name()='Settlement']"),
+            "street": _a("./*[local-name()='Street']"),
+            "building": _a("./*[local-name()='Building']"),
+            "price_zone": _a(".//*[local-name()='PriceZone']/*[local-name()='SubRegionName']"),
+            "territory_sign": _a("./*[local-name()='TerritorySign']"),
+            "note": _a("./*[local-name()='Note']"),
+        },
+        "functions_note": _txt(obj, ".//*[local-name()='Functions']/*[local-name()='FunctionsNote']"),
+        "functions_class": _txt(obj, ".//*[local-name()='Functions']/*[local-name()='FunctionsClass']"),
+        "tei": tei_list,
+        "resources": resources,
+        "parts": parts,
+    }
+
+
+def _extract_pz_finance(root):
+    """Источники финансирования (FinanceSource)."""
+    out = []
+    fs = root.xpath(".//*[local-name()='ExplanatoryNoteEstimate']/*[local-name()='FinanceSource']")
+    fs = fs[0] if fs else None
+    if fs is None:
+        return out
+    for bs in fs.xpath("./*[local-name()='BudgetSource']"):
+        out.append({
+            "kind": "Бюджетные средства",
+            "level": _txt(bs, "./*[local-name()='BudgetLevel']"),
+            "ratio": _flt(_txt(bs, "./*[local-name()='SourceRatio']")),
+        })
+    for sc in fs.xpath("./*[local-name()='StateCustomerSource']"):
+        out.append({
+            "kind": "Средства государственного заказчика",
+            "level": _txt(sc, "./*[local-name()='Owner']"),
+            "ratio": _flt(_txt(sc, "./*[local-name()='SourceRatio']")),
+        })
+    for ps in fs.xpath("./*[local-name()='PrivateSource']"):
+        out.append({
+            "kind": "Частные средства",
+            "level": "",
+            "ratio": _flt(_txt(ps, "./*[local-name()='SourceRatio']")),
+        })
+    comment = _txt(fs, "./*[local-name()='FinanceComment']")
+    if comment:
+        out.append({"kind": "Примечание", "level": comment, "ratio": 0.0})
+    return out
+
+
+def _extract_pz_legal(root):
+    """Применённые сметные нормативы (Legal/*: Main, Metodology, Overheads, Profits, Indexes, ...)."""
+    out = []
+    legal = root.xpath(".//*[local-name()='ExplanatoryNoteEstimate']/*[local-name()='Legal']")
+    legal = legal[0] if legal else None
+    if legal is None:
+        return out
+    for lg in legal:
+        tag = etree.QName(lg).localname
+        date_nodes = lg.xpath("./*[local-name()='Date']")
+        out.append({
+            "group": LEGAL_GROUP_MAP.get(tag, tag),
+            "name": _txt(lg, "./*[local-name()='Name']"),
+            "norm_type": _txt(lg, "./*[local-name()='Type']"),
+            "num": _txt(lg, "./*[local-name()='Num']"),
+            "date": _extract_tdate(date_nodes[0] if date_nodes else None),
+            "orders": _txt(lg, "./*[local-name()='Orders']"),
+            "rate": _txt(lg, "./*[local-name()='Rate']"),
+            "item_number": _txt(lg, "./*[local-name()='ItemNumber']"),
+        })
+    return out
+
+
+def _extract_pz_coefficients(root):
+    """Поправочные коэффициенты (Coefficients/Coefficient)."""
+    out = []
+    for co in root.xpath(".//*[local-name()='Coefficients']/*[local-name()='Coefficient']"):
+        values = {}
+        for v in co.xpath("./*[local-name()='Values']/*[local-name()='Value']"):
+            target = _txt(v, "./*[local-name()='Target']")
+            if target:
+                values[target] = _txt(v, "./*[local-name()='CoefValue']")
+        out.append({
+            "name": _txt(co, "./*[local-name()='Name']"),
+            "reason": _txt(co, "./*[local-name()='Reason']"),
+            "values": values,
+        })
+    return out
+
+
+def _extract_pz_cost_summary(root):
+    """Сводка сметной стоимости (CostSummary) в текущем и базисном уровнях цен."""
+    cs = root.xpath(".//*[local-name()='ExplanatoryNoteEstimate']/*[local-name()='CostSummary']")
+    cs = cs[0] if cs else None
+    result = {}
+    if cs is None:
+        return result
+    field_map = {
+        "Total": "total",
+        "ConstructionWorks": "construction_works",
+        "Equipment": "equipment",
+        "OtherCosts": "other_costs",
+        "DesignAndSurveyWorks": "design_survey_works",
+        "Vat": "vat",
+    }
+    for tag, key in field_map.items():
+        nodes = cs.xpath("./*[local-name()='%s']" % tag)
+        if not nodes:
+            continue
+        cur = _flt(_txt(nodes[0], "./*[local-name()='CurrentLevelPrice']"))
+        base = _flt(_txt(nodes[0], "./*[local-name()='BasicLevelPrice']"))
+        if cur:
+            result[key] = cur
+        if base:
+            result["%s_base" % key] = base
+    return result
+
+
+def _extract_pz_signatures(root):
+    sig = root.xpath(".//*[local-name()='Signatures']")
+    sig = sig[0] if sig else None
+    if sig is None:
+        return {}
+
+    def _ext(xp):
+        node = sig.xpath(xp)
+        node = node[0] if node else None
+        if node is None:
+            return {}
+        return {
+            "name": _txt(node, "./*[local-name()='Name']"),
+            "position": _txt(node, "./*[local-name()='Position']"),
+        }
+
+    return {
+        "compose": _ext("./*[local-name()='ComposeFIO']"),
+        "verify": _ext("./*[local-name()='VerifyFIO']"),
+    }
+
+
+def _extract_pz_extras(root):
+    """Полный разбор содержательной части ПЗ к сметной документации (ExplanatoryNoteEstimate-4_01)."""
+    enote = root.xpath(".//*[local-name()='ExplanatoryNoteEstimate']")
+    enote = enote[0] if enote else None
+    is_correction = _txt(enote, "./*[local-name()='IsCorrection']").lower() == "true" if enote is not None else False
+
+    designer_note = []
+    for tb in root.xpath(".//*[local-name()='DesignerNote']"):
+        if tb.text and tb.text.strip():
+            designer_note.append(tb.text.strip())
+
+    finance = _extract_pz_finance(root)
+
+    basic_node = enote.xpath("./*[local-name()='BasicPriceLevel']")[0] if enote is not None and enote.xpath("./*[local-name()='BasicPriceLevel']") else None
+    cur_node = enote.xpath("./*[local-name()='CurrentPriceLevel']")[0] if enote is not None and enote.xpath("./*[local-name()='CurrentPriceLevel']") else None
+
+    pz = {
+        "object": _extract_pz_object(root),
+        "finance_sources": finance,
+        "legal": _extract_pz_legal(root),
+        "coefficients": _extract_pz_coefficients(root),
+        "basic_price_level": _price_level_str(basic_node),
+        "current_price_level": _price_level_str(cur_node),
+        "calculation_method": _txt(cur_node, "./*[local-name()='CalculationMethod']") if cur_node is not None else "",
+        "cost_summary": _extract_pz_cost_summary(root),
+        "signatures": _extract_pz_signatures(root),
+        "is_correction": is_correction,
+        "designer_note": designer_note,
+    }
+    return pz
+
+
 def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
-    """Разбирает любой документ ГГЭ (ЛС, ОСР, ССР, КА, ВОР, ПЗ СД) по XSD-схемам Минстроя."""
+    """Разбирает любой документ ГГЭ (ЛС, ОСР, ССР, КА, ВОР, ПЗ сметная) по XSD-схемам Минстроя."""
     root = etree.fromstring(xml_bytes)
     meta_type = _txt(root, ".//*[local-name()='Meta']/*[local-name()='File']/*[local-name()='Type']")
 
@@ -866,9 +1136,19 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
         "ССР": "ССРСС",
         "КА": "КА",
         "Ведомость объемов работ": "ВОР",
-        "Пояснительная записка": "ПЗ СД",
+        "Пояснительная записка": "ПЗ",
+        "ПЗ": "ПЗ",
     }
     doc_type = type_map.get(meta_type, "ЛСР")
+
+    if doc_type == "ПЗ":
+        # ПЗ двух видов: сметная (содержит блок ExplanatoryNoteEstimate — парсим полностью)
+        # и проектная (не парсим и в обработчик не включаем). Различаем по наличию сметной части.
+        schema_loc = " ".join(str(v) for v in root.attrib.values())
+        if root.xpath("./*[local-name()='ExplanatoryNoteEstimate']") or "ExplanatoryNoteEstimate" in schema_loc:
+            doc_type = "ПЗ сметная"
+        else:
+            doc_type = "ПЗ проектная"
     construction_name, object_name = _extract_construction_and_object(root, doc_type)
     header_meta = _extract_common_header_meta(root)
 
@@ -1127,11 +1407,39 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
         }
 
 
-    # 4. ПОЯСНИТЕЛЬНАЯ ЗАПИСКА (ПЗ СД)
-    if doc_type == "ПЗ СД":
+    # 4a. ПОЯСНИТЕЛЬНАЯ ЗАПИСКА ПРОЕКТНОЙ ДОКУМЕНТАЦИИ — не парсим и не проверяем
+    if doc_type == "ПЗ проектная":
+        full_num = _txt(root, "./*[local-name()='Num']") or Path(filename).stem
+        return {
+            "doc_type": "ПЗ проектная",
+            "filename": filename,
+            "short_num": _short_num(full_num, filename),
+            "full_num": full_num,
+            "name": construction_name or "Пояснительная записка (проектная документация)",
+            "construction_name": construction_name,
+            "object_name": object_name,
+            **header_meta,
+            "not_parsed": True,
+            "items": [],
+        }
+
+    # 4b. ПОЯСНИТЕЛЬНАЯ ЗАПИСКА К СМЕТНОЙ ДОКУМЕНТАЦИИ (ПЗ сметная)
+    if doc_type == "ПЗ сметная":
         full_num = _txt(root, "./*[local-name()='Num']") or Path(filename).stem
         proj_docs = []
         for pd in root.xpath(".//*[local-name()='ProjectDocumentationContent']/*[local-name()='ProjectDocument']"):
+            sd_node = _find_first(pd, "./*[local-name()='SummaryData']")
+
+            def _pl(xp):
+                """Уровень цен карточки: {'year': 2026, 'quarter': 4}."""
+                node = _find_first(sd_node, xp) if sd_node is not None else None
+                if node is None:
+                    return {}
+                return {
+                    "year": _txt(node, "./*[local-name()='Year']"),
+                    "quarter": _txt(node, "./*[local-name()='Quarter']"),
+                }
+
             proj_docs.append({
                 "guid": _txt(pd, "./*[local-name()='GUID']"),
                 "doc_type": _txt(pd, "./*[local-name()='DocumentType']"),
@@ -1139,10 +1447,16 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
                 "doc_name": _txt(pd, "./*[local-name()='DocumentName']"),
                 "filename": _txt(pd, "./*[local-name()='File']/*[local-name()='FileName']"),
                 "total_cost": _flt(_txt(pd, "./*[local-name()='SummaryData']/*[local-name()='TotalCost']")),
+                "summary_data": {
+                    "total_cost": _flt(_txt(pd, "./*[local-name()='SummaryData']/*[local-name()='TotalCost']")),
+                    "basic_price_level": _pl("./*[local-name()='BasicPriceLevel']"),
+                    "curent_price_level": _pl("./*[local-name()='CurentPriceLevel']"),
+                },
             })
 
+        pz_extras = _extract_pz_extras(root)
         return {
-            "doc_type": "ПЗ СД",
+            "doc_type": "ПЗ сметная",
             "filename": filename,
             "short_num": _short_num(full_num, filename),
             "full_num": full_num,
@@ -1151,6 +1465,7 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
             "object_name": object_name,
             **header_meta,
             "project_documents": proj_docs,
+            "pz": pz_extras,
             "total_current": _flt(_txt(root, ".//*[local-name()='CostSummary']/*[local-name()='Total']/*[local-name()='CurrentLevelPrice']")),
             "items": [],
         }
@@ -1226,7 +1541,8 @@ def parse_uploaded_package(files_data: list[tuple[str, bytes]]) -> dict:
         "ССРСС": [],
         "ВОР": [],
         "КА": [],
-        "ПЗ СД": [],
+        "ПЗ сметная": [],
+        "ПЗ проектная": [],
         "documents": [],
         "attached_files": [],
         "attached_files_data": {},

@@ -253,6 +253,13 @@ def _check_section_metric(
             if rule_code == "CALC-03-02" and method != "РИМ" and calc_map.get("standalone_trans_cur", 0.0) > 0:
                 if abs(actual_val - (expected_val + calc_map["standalone_trans_cur"])) <= RUB_TOLERANCE:
                     continue
+            if calc_key.startswith("tc_") and actual_val == 0.0:
+                continue
+
+            if rule_code == "CALC-03-26" and method == "РИМ":
+                smr_cur = round(calc_map["direct_cur"] + calc_map["nr_cur"] + calc_map["sp_cur"], 2)
+                if abs(actual_val - smr_cur) <= RUB_TOLERANCE:
+                    continue
 
             if abs(actual_val - expected_val) > RUB_TOLERANCE:
                 if rule_code in ("CALC-03-23", "CALC-03-24") and method != "РИМ":
@@ -465,7 +472,8 @@ def calc_03_29_sec_total_by_work_type(package: dict, ctx: dict) -> List[AuditIss
                 ("equipment_cur", ("equipment_cur", "equipment"), "оборудование"),
                 ("other_cur", ("other_cur", "other"), "прочие затраты"),
             )
-            calc_map = _sum_section_items(s_items, s_totals)
+            calc_map = _sum_section_items(s_items, s_totals, method=str(lsr.get("method") or "БИМ"))
+
 
             for calc_k, keys, label in wt_fields:
                 fk = next((k for k in keys if k in s_totals and s_totals[k] is not None), None)

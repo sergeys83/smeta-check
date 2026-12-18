@@ -130,8 +130,19 @@ def _run_ocr_on_png(ocr, png_bytes: bytes) -> List[str]:
     return []
 
 
+_CACHE_DIR = Path(tempfile.gettempdir()) / "smeta_expert_ocr_cache_v12"
+
+def _is_garbled_text(txt: str) -> bool:
+    clean = re.sub(r"\s+", "", txt or "")
+    if len(clean) < 25:
+        return True
+    readable = len(re.findall(r"[А-Яа-яЁёA-Za-z0-9]", clean))
+    return (readable / len(clean)) < 0.45
+
+_CACHE_DIR = Path(tempfile.gettempdir()) / "smeta_expert_ocr_cache_v13"
+
 def _extract_pdf_text(pdf_bytes: bytes) -> str:
-    """Постраничное гибридное извлечение: текстовый слой PyMuPDF + принудительный OCR для сканов/гибридов."""
+    """Извлекает текстовый слой PyMuPDF + всегда запускает OCR для страниц с изображениями/скриншотами."""
     file_hash = hashlib.md5(pdf_bytes).hexdigest()
     if file_hash in _pdf_text_cache:
         return _pdf_text_cache[file_hash]
@@ -140,43 +151,31 @@ def _extract_pdf_text(pdf_bytes: bytes) -> str:
         _CACHE_DIR.mkdir(parents=True, exist_ok=True)
         cache_file = _CACHE_DIR / f"{file_hash}.txt"
         if cache_file.exists():
-            cached_text = cache_file.read_text(encoding="utf-8", errors="ignore")
-            if len(cached_text.strip()) >= 20:
-                _pdf_text_cache[file_hash] = cached_text
-                return cached_text
+            cached = cache_file.read_text(encoding="utf-8", errors="ignore")
+            if len(cached.strip()) >= 20:
+                _pdf_text_cache[file_hash] = cached
+                return cached
     except Exception:
         cache_file = None
 
     pages_text: List[str] = []
     try:
-        import fitz  # PyMuPDF
+        import fitz
         doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-        max_pages = min(len(doc), 35)
-
-        for idx in range(max_pages):
+        for idx in range(min(len(doc), 35)):
             page = doc[idx]
             txt = page.get_text("text") or ""
             clean_len = len(re.sub(r"\s+", "", txt))
             has_images = len(page.get_images(full=False)) > 0
 
-            if clean_len >= 35:
+            if clean_len >= 20:
                 pages_text.append(txt)
 
-            # Запускаем OCR, если текста мало ИЛИ если страница гибридная (шапка текстом + таблица картинкой)
-            if clean_len < 35 or (has_images and clean_len < 450):
+            # Запускаем OCR для любых сканов и страниц со встроенными скриншотами (даже если сверху есть текстовая шапка)
+            if clean_len < 35 or has_images:
                 ocr = _get_ocr_engine()
-                dpi = 280 if idx == 0 else 240
-                pix = page.get_pixmap(dpi=dpi, colorspace=fitz.csGRAY)
-                png_bytes = _preprocess_pil_for_ocr(pix.tobytes("png"))
-                pages_text.extend(_run_ocr_on_png(ocr, png_bytes))
-
-            # Для 1-й страницы дополнительно прогоняем верхнюю шапку (35% высоты) в 350 DPI для точного чтения ИНН
-            if idx == 0 and (has_images or clean_len < 450):
-                ocr = _get_ocr_engine()
-                rect = page.rect
-                top_clip = fitz.Rect(rect.x0, rect.y0, rect.x1, rect.y0 + rect.height * 0.35)
-                pix_top = page.get_pixmap(dpi=350, clip=top_clip, colorspace=fitz.csGRAY)
-                pages_text.extend(_run_ocr_on_png(ocr, _preprocess_pil_for_ocr(pix_top.tobytes("png"))))
+                pix = page.get_pixmap(dpi=340, colorspace=fitz.csGRAY)
+                pages_text.extend(_run_ocr_on_png(ocr, _preprocess_pil_for_ocr(pix.tobytes("png"))))
     except Exception:
         pass
 

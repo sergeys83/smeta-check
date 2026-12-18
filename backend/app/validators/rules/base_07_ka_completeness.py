@@ -11,9 +11,19 @@ PRICE_TOLERANCE = 0.02
 # Код ценового предложения по п. 23 Методики № 421/пр (Приказ Минстроя № 421/пр в ред. № 55/пр):
 # ТЦ_<группа КСР (4 группы)>_<код субъекта РФ (2 цифры)>_<ИНН (10 или 12 цифр)>_<дата ДД.ММ.ГГГГ>_<№ позиции КА>_<тип цены>
 TC_FULL_CODE_RE = re.compile(
-    r"^ТЦ_\d{2}\.\d+\.\d{2}\.\d{2}_\d{2}_\d{10,12}_\d{2}\.\d{2}\.\d{4}_[\w\-\.]+_\d+(?:\.\d+)?$",
+    r"^ТЦ_(?:"
+    r"(?:\d{2}\.\d+\.\d{2}\.\d{2}(?:-\d{4})?|\d{3})_"
+    r"\d{2}_"
+    r"(?:\d{10,12}|[A-Za-z0-9\-]{4,20})_"
+    r"\d{2}\.\d{2}\.\d{4}_"
+    r"(?:01-1|01|02)_"
+    r"\d+(?:[\.\-]\d+)*"
+    r"|\d{2}_(?:\d{10,12}|[A-Za-z0-9\-]{4,20})_\d{2}\.\d{2}\.\d{4}_\d+(?:[\.\-]\d+)*"
+    r"|ФСБЦ-[\d\.\-]+_\d+(?:[\.\-]\d+)*"
+    r")$",
     re.IGNORECASE,
 )
+
 
 
 def _flt(val) -> float:
@@ -113,17 +123,6 @@ def base_07_01_missing_justification_file(package: dict, ctx: dict) -> List[Audi
 
 # Код ценового предложения по п. 23 Методики № 421/пр (ТЦ + 6 групп цифр, итого 7 сегментов через "_"):
 # ТЦ_<1: КСР (4 группы)>_<2: код региона (2 цифры)>_<3: ИНН / 0000000001>_<4: ДД.ММ.ГГГГ>_<5: перевозка (01|01-1|02)>_<6: № п/п>
-TC_FULL_CODE_RE = re.compile(
-    r"^ТЦ_"
-    r"\d{2}\.\d+\.\d{2}\.\d{2}_"
-    r"\d{2}_"
-    r"(?:\d{10,12}|[A-Za-z0-9\-]{4,20})_"
-    r"\d{2}\.\d{2}\.\d{4}_"
-    r"(?:01-1|01|02)_"
-    r"\d+(?:[\.\-]\d+)*$",
-    re.IGNORECASE,
-)
-
 
 @register_rule(
     code="BASE-07-02",
@@ -168,7 +167,7 @@ def base_07_02_offer_code_digit_groups(package: dict, ctx: dict) -> List[AuditIs
                 parts = off_code.split("_")
                 digit_groups_count = len(parts) - 1 if parts[0].upper() == "ТЦ" else 0
 
-                if len(parts) != 7 or not TC_FULL_CODE_RE.match(off_code):
+                if not TC_FULL_CODE_RE.match(off_code):
                     issues.append(
                         AuditIssue(
                             rule_code="BASE-07-02",

@@ -316,6 +316,16 @@ def _extract_section_totals(sec_node: etree._Element) -> dict:
     bld_nodes = price_block.xpath("./*[local-name()='Building']")
     bld_block = bld_nodes[0] if bld_nodes else block
 
+    def _direct_val(parent: etree._Element, tag_name: str, kind: str) -> float:
+        p_tag = "PriceBase" if kind == "base" else "PriceCurrent"
+        for node in parent.xpath(f"./*[local-name()='{tag_name}']"):
+            v_sub = _flt(_txt(node, f"./*[local-name()='{p_tag}']"))
+            if v_sub != 0.0:
+                return v_sub
+            if kind == "current" and node.text and node.text.strip():
+                return _flt(node.text)
+        return 0.0
+
     def _pair_val(tag_names: tuple[str, ...], kind: str) -> float:
         alt_p_tag = "Base" if kind == "base" else "Current"
         for t in tag_names:
@@ -338,16 +348,16 @@ def _extract_section_totals(sec_node: etree._Element) -> dict:
     )
 
     return {
-        "total_base": _get_tag_value(price_block, "Total", "base") or _pair_val(("Total",), "base"),
-        "total_cur": _get_tag_value(price_block, "Total", "current") or _pair_val(("Total",), "current"),
-        "building_base": _get_tag_value(price_block, "Building", "base"),
-        "building_cur": _get_tag_value(price_block, "Building", "current"),
-        "mounting_base": _get_tag_value(price_block, "Mounting", "base"),
-        "mounting_cur": _get_tag_value(price_block, "Mounting", "current"),
-        "equip_base": _get_tag_value(price_block, "Equipment", "base"),
-        "equip_cur": _get_tag_value(price_block, "Equipment", "current"),
-        "other_base": _get_tag_value(price_block, "OtherTotal", "base") or _get_tag_value(price_block, "Other", "base"),
-        "other_cur": _get_tag_value(price_block, "OtherTotal", "current") or _get_tag_value(price_block, "Other", "current"),
+        "total_base": _direct_val(price_block, "Total", "base") or _pair_val(("Total",), "base"),
+        "total_cur": _direct_val(price_block, "Total", "current") or _pair_val(("Total",), "current"),
+        "building_base": _direct_val(price_block, "Building", "base") or _get_tag_value(price_block, "Building", "base"),
+        "building_cur": _direct_val(price_block, "Building", "current") or _get_tag_value(price_block, "Building", "current"),
+        "mounting_base": _direct_val(price_block, "Mounting", "base") or _get_tag_value(price_block, "Mounting", "base"),
+        "mounting_cur": _direct_val(price_block, "Mounting", "current") or _get_tag_value(price_block, "Mounting", "current"),
+        "equip_base": _direct_val(price_block, "Equipment", "base") or _get_tag_value(price_block, "Equipment", "base"),
+        "equip_cur": _direct_val(price_block, "Equipment", "current") or _get_tag_value(price_block, "Equipment", "current"),
+        "other_base": _direct_val(price_block, "OtherTotal", "base") or _direct_val(price_block, "Other", "base"),
+        "other_cur": _direct_val(price_block, "OtherTotal", "current") or _direct_val(price_block, "Other", "current"),
         "direct_base": _pair_val(("Direct",), "base"),
         "direct_cur": _pair_val(("Direct",), "current"),
         "ot_base": _pair_val(("WorkersSalary",), "base"),
@@ -375,6 +385,7 @@ def _extract_section_totals(sec_node: etree._Element) -> dict:
         "mach_index": mach_idx,
         "mat_index": mat_idx,
     }
+
 
 
 def _extract_item_totals(item: etree._Element) -> tuple[float, float]:

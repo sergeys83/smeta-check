@@ -35,20 +35,55 @@ PNR_LEGACY_TO_CANONICAL = {
 }
 
 
-SHORT_LABOR_CODE_RE = re.compile(r"^([14])-(\d)-(\d)$")
+import re
 
+SHORT_LABOR_CODE_RE = re.compile(r"^([14])-(\d)-(\d)$")
+STD_LABOR_CODE_RE = re.compile(r"^([124])-100-(\d)(\d)$")
+XML_ENG_CODE_RE = re.compile(r"^10-(\d)-(\d)$")
+DB_ENG_CODE_RE = re.compile(r"^3-(\d)00-0?(\d)$")
 
 def normalize_resource_code(raw_code: str) -> str:
     """
-    Приводит шифры затрат труда рабочих и машинистов из выгрузки ГГЭ
-    (например, '1-2-3', '1-2-9', '4-4-0') к формату справочника ФСНБ ('1-100-23', '1-100-29', '4-100-40').
+    Приводит шифры затрат труда рабочих, машинистов и инженеров (в т.ч. ПНР)
+    из выгрузки ГГЭ и из базы ФСНБ к единому каноническому виду:
+    - рабочие (1-2-3 / 1-100-23) -> 1-100-23
+    - рабочие ПНР (1-6-0 / 2-100-06) -> 1-100-60
+    - машинисты (4-4-0 / 4-100-40) -> 4-100-40
+    - инженеры ПНР (10-3-3 / 3-200-03) -> 10-3-3
     """
     code = str(raw_code or "").strip()
+
+    # 1. Короткий формат XML для рабочих и машинистов: 1-6-0 -> 1-100-60
     m = SHORT_LABOR_CODE_RE.match(code)
     if m:
         prefix, whole_grade, tenth_grade = m.groups()
         return f"{prefix}-100-{whole_grade}{tenth_grade}"
+
+    # 2. Базовый формат ФСНБ для рабочих ПНР: 2-100-06 -> 1-100-60, 2-100-04 -> 1-100-40
+    m = STD_LABOR_CODE_RE.match(code)
+    if m:
+        prefix, d1, d2 = m.groups()
+        norm_pref = "1" if prefix == "2" else prefix
+        if prefix == "2" and d1 == "0":
+            return f"1-100-{d2}0"
+        return f"{norm_pref}-100-{d1}{d2}"
+
+    # 3. Инженеры ПНР в БД: 3-200-03 -> 10-3-3, 3-100-01 -> 10-1-1
+    m = DB_ENG_CODE_RE.match(code)
+    if m:
+        cat_group, grade = m.groups()
+        xml_group = "3" if cat_group == "2" else cat_group
+        return f"10-{xml_group}-{grade}"
+
+    # 4. Инженеры ПНР в XML: 10-3-3 -> 10-3-3
+    m = XML_ENG_CODE_RE.match(code)
+    if m:
+        return code
+
     return code
+
+normalize_norm_resource_code = normalize_resource_code
+
 
 
 def flt(val) -> float:
@@ -59,10 +94,14 @@ def flt(val) -> float:
     except (ValueError, TypeError):
         return 0.0
 
+#Нормализация текста в разных кодировках.
+
+_HOMOGLYPHS = str.maketrans("abcehkmnoptxyABCEHKMNOPTXY", "авсенкмнортхуАВСЕНКМНОРТХУ")
+
 def norm_text(s: Optional[str]) -> str:
     if not s:
         return ""
-    text = str(s).lower().replace("ё", "е")
+    text = str(s).lower().replace("ё", "е").translate(_HOMOGLYPHS)
     text = re.sub(r"[«»\"'()\[\],;:—–\-]", " ", text)
     text = re.sub(r"\s+", " ", text).strip()
     return text

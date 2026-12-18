@@ -7,14 +7,15 @@ STAGE = "Сверка с Базой"
 GROUP = "Проверка заполненности параметров сметных документов"
 
 # Актуальные версии XSD-схем Минстроя России (ФГИС ЦС)
-ACTUAL_XSD_VERSIONS: Dict[str, Tuple[str, ...]] = {
-    "ЛСР": ("1.01", "1.10", "3.01", "3.02"),
-    "ОСР": ("1.01", "3.01", "3.02"),
-    "ССРСС": ("1.01", "3.01", "3.02"),
-    "КА": ("1.01", "3.01", "3.02"),
-    "ВОР": ("1.01", "3.01", "3.02"),
-    "ПЗ СД": ("1.01", "1.03", "1.04", "1.05"),
+ACTUAL_SCHEMA_VERSIONS = {
+    "ЛСР": {"3.01", "3.02", "1.09", "1.10"},
+    "ОСР": {"3.01", "3.02"},
+    "ССРСС": {"3.01", "3.02"},
+    "ВОР": {"3.01", "3.02"},
+    "КА": {"3.01", "3.02", "4.01", "4.02"},
+    "ПЗ СД": {"3.01", "3.02", "1.05"},
 }
+ACTUAL_XSD_VERSIONS = ACTUAL_SCHEMA_VERSIONS
 
 # Префиксы корректирующих (применительных/уточняющих) расценок и коэффициентов
 ADJUSTING_PREFIXES = ("ГЭСНМР", "ГЭСНР", "ФЕРМР", "ФЕРР", "КОРР", "ПРИМ")
@@ -153,7 +154,9 @@ def base_08_01_xsd_schema_actuality(package: dict, ctx: dict) -> List[AuditIssue
 )
 def base_08_02_construction_object_type(package: dict, ctx: dict) -> List[AuditIssue]:
     issues: List[AuditIssue] = []
-    for doc_type in ("ОСР", "ССРСС", "ПЗ СД"):
+    # По XSD-схемам Минстроя вид/назначение объекта строительства передается только в ПЗ СД
+    # (в схемах ОСР и ССРСС данное поле отсутствует)
+    for doc_type in ("ПЗ СД", "ПЗ сметная"):
         for doc in package.get(doc_type, []):
             fn = doc.get("filename", "")
             doc_num = doc.get("full_num") or doc.get("short_num") or fn
@@ -180,6 +183,8 @@ def base_08_02_construction_object_type(package: dict, ctx: dict) -> List[AuditI
                     )
                 )
     return issues
+
+
 
 
 @register_rule(
@@ -324,89 +329,42 @@ def base_08_05_base_norm_for_adjusting(package: dict, ctx: dict) -> List[AuditIs
 def base_08_06_equipment_industry_branch(package: dict, ctx: dict) -> List[AuditIssue]:
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
+        if str(lsr.get("method") or "").upper() == "РИМ":
+            continue
+
         fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
+        lsr_industry = str(lsr.get("industry") or lsr.get("branch") or "").strip()
+        if lsr_industry:
+            continue
 
-        for item in lsr.get("items", []):
-            is_equip = (
-                item.get("res_type") == "Equipment"
-                or str(item.get("summary_type") or "").strip() == "Оборудование"
-                or str(item.get("work_type") or "").strip() == "Оборудование"
+        has_equip = any(
+            item.get("res_type") == "Equipment"
+            or str(item.get("summary_type") or "").strip() == "Оборудование"
+            or str(item.get("work_type") or "").strip() == "Оборудование"
+            for item in lsr.get("items", [])
+        )
+        if has_equip:
+            issues.append(
+                AuditIssue(
+                    rule_code="BASE-08-06",
+                    stage=STAGE,
+                    group=GROUP,
+                    filename=fn,
+                    doc_type="ЛСР",
+                    smeta_num=lsr_num,
+                    position="Заголовок ЛСР",
+                    check_name="Проверка наличия отрасли народного хозяйства для оборудования",
+                    description=(
+                        f"В параметрах ЛСР ({lsr_num}), составленной базисно-индексным методом (БИМ) "
+                        f"и содержащей позиции оборудования, не заполнена отрасль народного хозяйства (<Estimate>/<Industry>)."
+                    ),
+                    expected="Указание отрасли народного хозяйства в параметрах сметы БИМ",
+                    actual="Отрасль не указана",
+                    severity="Замечание",
+                )
             )
-            if not is_equip:
-                continue
-
-            industry = str(item.get("industry") or item.get("branch") or "").strip()
-            if not industry:
-                pos = str(item.get("num", ""))
-                code = str(item.get("code") or "").strip()
-                issues.append(
-                    AuditIssue(
-                        rule_code="BASE-08-06",
-                        stage=STAGE,
-                        group=GROUP,
-                        filename=fn,
-                        doc_type="ЛСР",
-                        smeta_num=lsr_num,
-                        position=pos,
-                        check_name="Проверка наличия отрасли народного хозяйства для оборудования",
-                        description=(
-                            f"Для позиции оборудования {pos} ({code}) в ЛСР ({lsr_num}) не заполнена "
-                            f"отрасль народного хозяйства (необходима для корректной индексации оборудования)."
-                        ),
-                        expected="Указание отрасли народного хозяйства для оборудования",
-                        actual="Отрасль не указана",
-                        severity="Замечание",
-                    )
-                )
     return issues
-
-
-@register_rule(
-    code="BASE-08-07",
-    name="Проверка наличия ссылок для уточненных ресурсов в ЛСР",
-    stage=STAGE,
-    group=GROUP,
-)
-def base_08_07_refined_resources_links(package: dict, ctx: dict) -> List[AuditIssue]:
-    issues: List[AuditIssue] = []
-    for lsr in package.get("ЛСР", []):
-        fn = lsr.get("filename", "")
-        lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
-
-        for item in lsr.get("items", []):
-            pos = str(item.get("num", ""))
-            code = str(item.get("code") or "").strip()
-
-            if item.get("has_unlinked_refined"):
-                issues.append(
-                    AuditIssue(
-                        rule_code="BASE-08-07",
-                        stage=STAGE,
-                        group=GROUP,
-                        filename=fn,
-                        doc_type="ЛСР",
-                        smeta_num=lsr_num,
-                        position=pos,
-                        check_name="Проверка наличия ссылок для уточненных ресурсов в ЛСР",
-                        description=(
-                            f"В позиции {pos} ({code}) ЛСР ({lsr_num}) для уточненного ресурса по конъюнктурному "
-                            f"анализу (ТЦ_) отсутствует ссылка на позицию КА (<LinkResource>)."
-                        ),
-                        expected="Наличие ссылки <LinkResource> на файл и позицию КА",
-                        actual="Ссылка <LinkResource> отсутствует",
-                        severity="Ошибка",
-                    )
-                )
-    return issues
-
-
-@register_rule(
-    code="BASE-08-08",
-    name="Проверка наличия ссылок на открытую позицию норматива ЛСР",
-    stage=STAGE,
-    group=GROUP,
-)
 
 @register_rule(
     code="BASE-08-08",
@@ -452,6 +410,11 @@ def base_08_08_open_position_links(package: dict, ctx: dict) -> List[AuditIssue]
                     continue
 
                 r_code = str(res.get("code") or "").strip()
+                r_name_low = _norm_text(res.get("name"))
+                # Строительный мусор (999-9899, 999-9900) в демонтажных расценках не требует привязки по IDResourceLink
+                if r_code.startswith(("999-9899", "999-9900")) or "строительный мусор" in r_name_low:
+                    continue
+
                 r_qty = _flt(res.get("qty_per_unit") or res.get("norm_qty"))
                 id_res = str(res.get("id_resource") or "").strip()
                 linked_pos = str(res.get("linked_item_num") or res.get("link_num") or "").strip()
@@ -500,6 +463,7 @@ def base_08_08_open_position_links(package: dict, ctx: dict) -> List[AuditIssue]
                             )
                         )
     return issues
+
 
 
 @register_rule(

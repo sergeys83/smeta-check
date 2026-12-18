@@ -268,6 +268,9 @@ def _check_estimate_metric(
             continue
 
         actual_val = _flt(merged_totals[found_key])
+        if calc_key.startswith("tc_") and actual_val == 0.0:
+            continue
+        
         calc_map = _sum_lsr_with_sections(lsr)
         expected_val = calc_map[calc_key]
 

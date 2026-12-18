@@ -63,13 +63,22 @@ def _check_object_name_for_type(
     if not docs:
         return issues
 
+    ref_constr_norm = (
+        _norm_text(_get_reference_construction_name(package, ctx)).lower()
+        if doc_key == "КА"
+        else ""
+    )
+
     for doc in docs:
         expected_raw = _get_reference_object_name(package, ctx, doc)
         if not expected_raw:
             continue
 
         actual_raw = (doc.get("object_name") or "").strip()
-        if _norm_text(actual_raw).lower() != _norm_text(expected_raw).lower():
+        actual_norm = _norm_text(actual_raw).lower()
+        expected_norm = _norm_text(expected_raw).lower()
+
+        if actual_norm != expected_norm and (not ref_constr_norm or actual_norm != ref_constr_norm):
             issues.append(
                 AuditIssue(
                     rule_code=rule_code,
@@ -90,6 +99,7 @@ def _check_object_name_for_type(
                 )
             )
     return issues
+
 
 
 def _check_construction_name_for_type(

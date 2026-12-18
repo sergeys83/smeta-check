@@ -115,7 +115,10 @@ def calc_02_01_calculation_position_flag(package: dict, ctx: dict) -> List[Audit
 def calc_02_02_auxiliary_unnormalized_resources(package: dict, ctx: dict) -> List[AuditIssue]:
     """
     Проверяет расчет стоимости вспомогательных ненормируемых материальных ресурсов
-    (обычно принимаемых в размере 2% от сметной стоимости материалов, учтенных в расценке/ЛСР).
+    по п. 75 Методики № 421/пр:
+    - 421/пр_2020_п.75_пп.а -> 2% от оплаты труда рабочих (WorkersSalary / ОТ на весь объем);
+    - 421/пр_2020_п.75_пп.б -> 3% от оплаты труда рабочих (WorkersSalary / ОТ на весь объем);
+    - для прочих вспомогательных ресурсов — от указанной базы материалов.
     """
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
@@ -127,22 +130,42 @@ def calc_02_02_auxiliary_unnormalized_resources(package: dict, ctx: dict) -> Lis
             code = str(item.get("code") or "").strip()
             name_low = _norm_text(item.get("name"))
 
-            # Проверяем вложенные вспомогательные ресурсы внутри расценки
+            # По п. 75 Методики № 421/пр база 2% / 3% — оплата труда рабочих (WorkersSalary / ОТ)
+            ot_cur = round(_flt(item.get("ot_cur")), 2)
+            ot_base = round(_flt(item.get("ot_base")), 2)
+            ot_total = ot_cur if ot_cur > 0 else ot_base
+
             for res in item.get("resources") or []:
                 r_name = _norm_text(res.get("name"))
                 r_code = str(res.get("code") or "").strip()
-                is_aux = bool(res.get("is_auxiliary")) or (
-                    "вспомогательн" in r_name and "ненормируем" in r_name
+                r_code_low = r_code.lower()
+
+                is_p75_a = "п.75_пп.а" in r_code_low or "п.75.а" in r_code_low
+                is_p75_b = "п.75_пп.б" in r_code_low or "п.75.б" in r_code_low
+                is_aux = (
+                    is_p75_a
+                    or is_p75_b
+                    or bool(res.get("is_auxiliary"))
+                    or ("вспомогательн" in r_name and "ненормируем" in r_name)
                 )
                 if not is_aux:
                     continue
 
                 act_val = _flt(res.get("total_cur") or res.get("total_base") or res.get("price_total"))
-                base_mat = _flt(res.get("base_mat_total") or item.get("mat_cur") or item.get("mat_base"))
-                pct = _flt(res.get("aux_percent")) or AUX_PERCENT_DEFAULT
+                if act_val <= 0:
+                    continue
 
-                if base_mat > 0 and act_val > 0:
-                    expected_val = round(base_mat * (pct / 100.0), 2)
+                if is_p75_a or is_p75_b:
+                    pct = 2.0 if is_p75_a else 3.0
+                    base_val = ot_total
+                    base_label = "оплаты труда рабочих (ОТ)"
+                else:
+                    pct = _flt(res.get("aux_percent")) or AUX_PERCENT_DEFAULT
+                    base_val = _flt(res.get("base_mat_total") or item.get("mat_cur") or item.get("mat_base"))
+                    base_label = "базы материалов"
+
+                if base_val > 0:
+                    expected_val = round(base_val * (pct / 100.0), 2)
                     if abs(act_val - expected_val) > RUB_TOLERANCE:
                         issues.append(
                             AuditIssue(
@@ -156,7 +179,7 @@ def calc_02_02_auxiliary_unnormalized_resources(package: dict, ctx: dict) -> Lis
                                 check_name="Проверка расчета величины вспомогательных ненормируемых ресурсов",
                                 description=(
                                     f"В позиции {pos} ({code}) ЛСР ({lsr_num}) стоимость вспомогательных "
-                                    f"ненормируемых ресурсов ({r_code}) рассчитана неверно ({pct:g}% от {base_mat:.2f} руб.)."
+                                    f"ненормируемых ресурсов ({r_code}) не соответствует {pct:g}% от {base_label} ({base_val:.2f} руб.)."
                                 ),
                                 expected=f"{expected_val:.2f} руб.",
                                 actual=f"{act_val:.2f} руб.",
@@ -164,7 +187,7 @@ def calc_02_02_auxiliary_unnormalized_resources(package: dict, ctx: dict) -> Lis
                             )
                         )
 
-            # Проверяем самостоятельную позицию вспомогательных ненормируемых ресурсов в ЛСР
+            # Самостоятельная позиция вспомогательных ненормируемых ресурсов в ЛСР
             if not item.get("is_work", True) and "вспомогательн" in name_low and "ненормируем" in name_low:
                 act_val = _flt(item.get("total_cur")) or _flt(item.get("total_base"))
                 base_mat = _flt(item.get("base_mat_total"))
@@ -192,6 +215,7 @@ def calc_02_02_auxiliary_unnormalized_resources(package: dict, ctx: dict) -> Lis
                             )
                         )
     return issues
+
 
 
 @register_rule(
@@ -389,7 +413,7 @@ def calc_02_05_norm_position_total_current(package: dict, ctx: dict) -> List[Aud
 def calc_02_06_resource_current_cost(package: dict, ctx: dict) -> List[AuditIssue]:
     """
     Проверяет расчет стоимости ресурсной позиции в текущем уровне цен (БИМ и РИМ 3.01):
-    PriceTotalCur = ConsumptionTotal * PricePerUnitCur * Coefficients.Final.
+    PriceTotalCur = ConsumptionTotal * PricePerUnitCur * Coefficients.Final(Стоимость).
     """
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
@@ -403,7 +427,7 @@ def calc_02_06_resource_current_cost(package: dict, ctx: dict) -> List[AuditIssu
             qty = _flt(item.get("qty"))
             price_cur = _flt(item.get("price_cur_unit"))
             total_cur = _flt(item.get("total_cur"))
-            coeff = _flt(item.get("coeff_val") or item.get("coeff_cur")) or 1.0
+            coeff = _flt(item.get("coeff_price") or item.get("coeff_val") or item.get("coeff_cur")) or 1.0
 
             if qty <= 0 or price_cur <= 0 or total_cur <= 0:
                 continue
@@ -444,7 +468,7 @@ def calc_02_06_resource_current_cost(package: dict, ctx: dict) -> List[AuditIssu
 def calc_02_07_frsn_resource_base_cost_by_price(package: dict, ctx: dict) -> List[AuditIssue]:
     """
     Проверяет стоимость ресурса ФРСН в базисном уровне цен (БИМ 3.01):
-    PriceTotalBase = ConsumptionTotal * PricePerUnitBase * Coefficients.Final.
+    PriceTotalBase = ConsumptionTotal * PricePerUnitBase * Coefficients.Final(Стоимость).
     """
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
@@ -465,7 +489,7 @@ def calc_02_07_frsn_resource_base_cost_by_price(package: dict, ctx: dict) -> Lis
             qty = _flt(item.get("qty"))
             price_base = _flt(item.get("price_base_unit"))
             total_base = _flt(item.get("total_base"))
-            coeff = _flt(item.get("coeff_val") or item.get("coeff_base")) or 1.0
+            coeff = _flt(item.get("coeff_price") or item.get("coeff_val") or item.get("coeff_base")) or 1.0
 
             if qty <= 0 or price_base <= 0 or total_base <= 0:
                 continue
@@ -494,6 +518,7 @@ def calc_02_07_frsn_resource_base_cost_by_price(package: dict, ctx: dict) -> Lis
                     )
                 )
     return issues
+
 
 
 

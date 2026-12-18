@@ -13,12 +13,6 @@ GROUP_VOR_COMPLETENESS = "Проверка комплектности ВОР"
     stage=STAGE,
     group=GROUP_VOR_LINKS,
 )
-@register_rule(
-    code="BASE-09-01",
-    name="Проверка наличия ссылок на файл ведомости объемов работ",
-    stage=STAGE,
-    group=GROUP_VOR_LINKS,
-)
 def base_09_01_vor_file_links_presence(package: dict, ctx: dict) -> List[AuditIssue]:
     """
     Проверяет наличие ссылок на файл ВОР (<QTF>/<FileNameQTF>) в позициях ЛСР:
@@ -199,7 +193,7 @@ def base_09_02_vor_justification_file_id(package: dict, ctx: dict) -> List[Audit
                 if not f_id:
                     issues.append(
                         AuditIssue(
-                            rule_code="BASE-10-01",
+                            rule_code="BASE-09-02",
                             stage=STAGE,
                             group=GROUP_VOR_COMPLETENESS,
                             filename=vor_fn,
@@ -221,7 +215,7 @@ def base_09_02_vor_justification_file_id(package: dict, ctx: dict) -> List[Audit
                 if f_id in seen_ids:
                     issues.append(
                         AuditIssue(
-                            rule_code="BASE-10-01",
+                            rule_code="BASE-09-02",
                             stage=STAGE,
                             group=GROUP_VOR_COMPLETENESS,
                             filename=vor_fn,
@@ -257,7 +251,7 @@ def base_09_02_vor_justification_file_id(package: dict, ctx: dict) -> List[Audit
                     if not f_id:
                         issues.append(
                             AuditIssue(
-                                rule_code="BASE-10-01",
+                                rule_code="BASE-09-02",
                                 stage=STAGE,
                                 group=GROUP_VOR_COMPLETENESS,
                                 filename=vor_fn,
@@ -277,7 +271,7 @@ def base_09_02_vor_justification_file_id(package: dict, ctx: dict) -> List[Audit
                     elif (has_detailed_files and f_id not in valid_ids) or (not has_detailed_files and not f_name):
                         issues.append(
                             AuditIssue(
-                                rule_code="BASE-10-01",
+                                rule_code="BASE-09-02",
                                 stage=STAGE,
                                 group=GROUP_VOR_COMPLETENESS,
                                 filename=vor_fn,
@@ -345,7 +339,7 @@ def base_09_03_vor_items_numbering(package: dict, ctx: dict) -> List[AuditIssue]
             if not raw_num:
                 issues.append(
                     AuditIssue(
-                        rule_code="BASE-10-02",
+                        rule_code="BASE-09-03",
                         stage=STAGE,
                         group=GROUP_VOR_COMPLETENESS,
                         filename=vor_fn,
@@ -369,7 +363,7 @@ def base_09_03_vor_items_numbering(package: dict, ctx: dict) -> List[AuditIssue]
             if raw_num in seen_work_nums:
                 issues.append(
                     AuditIssue(
-                        rule_code="BASE-10-02",
+                        rule_code="BASE-09-03",
                         stage=STAGE,
                         group=GROUP_VOR_COMPLETENESS,
                         filename=vor_fn,

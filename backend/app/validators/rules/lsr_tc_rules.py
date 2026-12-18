@@ -9,17 +9,17 @@ GROUP_SYNC = "Проверка соответствия параметров п�
 # Формат п. 23 Методики № 421/пр (включая франко 01-1) и шифры по ФСБЦ из SectionFSBC КА
 TC_CODE_PATTERN = re.compile(
     r"^ТЦ_(?:"
-    r"(?:ФСБЦ-)?(?P<ksr>\d{2}\.\d+\.\d{2}\.\d{2}(?:-\d{4})?)_"
+    r"(?:(?P<ksr>\d{2}\.\d+\.\d{2}\.\d{2}(?:-\d{4})?)|\d{3})_"
     r"(?P<region>\d{2})_"
     r"(?P<inn>\d{10}|\d{12})_"
     r"(?P<date>\d{2}\.\d{2}\.\d{4})_"
     r"(?P<status>01-1|0[12])_"
     r"(?P<pos>\d+(?:[\.\-]\d+)*)"
+    r"|(?P<srv_region>\d{2})_(?P<srv_inn>\d{10}|\d{12})_(?P<srv_date>\d{2}\.\d{2}\.\d{4})_(?P<srv_pos>\d+(?:[\.\-]\d+)*)"
     r"|ФСБЦ-[\d\.\-]+_\d+(?:[\.\-]\d+)*"
     r")$",
     re.IGNORECASE,
 )
-
 
 
 def _norm_code(code: Optional[str]) -> str:
@@ -121,7 +121,7 @@ def tc_02_code_segments_match_kac(package: dict, ctx: dict) -> List[AuditIssue]:
             if not m or not win:
                 continue
 
-            code_inn = m.groupdict().get("inn") or ""
+            code_inn = m.groupdict().get("inn") or m.groupdict().get("srv_inn") or ""
             if code_inn and win["inn"] and code_inn != win["inn"]:
                 issues.append(
                     AuditIssue(

@@ -46,12 +46,7 @@ def _clean_subres_code(res: dict) -> str:
     _, clean = split_prefix_and_code(raw)
     return normalize_resource_code(clean)
 
-@register_rule(
-    code="BASE-03-01",
-    name='Некорректное определение "открытых" позиций норматива в структуре xml-файла',
-    stage=STAGE,
-    group=GROUP,
-)
+
 @register_rule(
     code="BASE-03-01",
     name='Некорректное определение "открытых" позиций норматива в структуре xml-файла',
@@ -75,7 +70,10 @@ def base_03_01_open_positions_xml(package: dict, ctx: dict) -> List[AuditIssue]:
 
             unacc_res = [
                 r for r in resources
-                if r.get("is_unaccounted") and not r.get("is_refined_override")
+                if r.get("is_unaccounted")
+                and not r.get("is_refined_override")
+                and not str(r.get("code") or "").strip().startswith(("999-9899", "999-9900"))
+                and "строительный мусор" not in norm_text(r.get("name"))
             ]
 
             has_open_marker = any(
@@ -107,6 +105,7 @@ def base_03_01_open_positions_xml(package: dict, ctx: dict) -> List[AuditIssue]:
                         )
                     )
     return issues
+
 
 
 @register_rule(
@@ -141,7 +140,7 @@ def base_03_02_extra_resources_in_closed_norm(package: dict, ctx: dict) -> List[
 
         for res in sub_resources:
             raw_r = str(res.get("raw_code") or res.get("code") or "").strip()
-            if not raw_r or raw_r == "999-9900" or raw_r.upper().startswith(NON_BASE_PREFIXES):
+            if not raw_r or raw_r.startswith(("999-9899", "999-9900")) or raw_r.upper().startswith(NON_BASE_PREFIXES):
                 continue
             canon_r = _clean_subres_code(res).upper()
             if not canon_r:

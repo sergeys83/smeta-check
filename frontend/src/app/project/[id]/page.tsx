@@ -15,7 +15,7 @@
  */
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -39,6 +39,8 @@ import {
   type PackageDocument,
   type PzpRefDocument,
   type PzpSectionData,
+  type SsrChapter,
+  type SsrTotals,
 } from "@/lib/api";
 import { AuditDropzone } from "@/components/AuditDropzone";
 import { RulesSelector } from "@/components/RulesSelector";
@@ -821,8 +823,13 @@ function DocumentView({ doc }: { doc: PackageDocument }) {
       {doc.pz && <PzSections doc={doc} />}
 
       {doc.pzp && <PzpSections doc={doc} />}
+<<<<<<< ours
+=======
 
-      {costs && (
+      {doc.ssr && <SsrssView doc={doc} />}
+>>>>>>> theirs
+
+      {!doc.ssr && costs && (
         <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
           <CostCell label="Всего" value={costs.total} />
           <CostCell label="Строит." value={costs.building} />
@@ -833,7 +840,7 @@ function DocumentView({ doc }: { doc: PackageDocument }) {
         </div>
       )}
 
-      {items.length > 0 ? (
+      {!doc.ssr && items.length > 0 ? (
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-sm">
             <thead>
@@ -871,6 +878,7 @@ function DocumentView({ doc }: { doc: PackageDocument }) {
           </table>
         </div>
       ) : (
+        !doc.ssr &&
         doc.doc_type !== "ПЗ проектная" && (
           <p className="text-sm italic text-slate-500">Позиции в документе не распознаны.</p>
         )
@@ -907,6 +915,177 @@ function PzSection({ title, children }: { title: string; children: React.ReactNo
       </h3>
       {children}
     </section>
+  );
+}
+
+/* ============ Вид сводного сметного расчета (ССРСС) ============ */
+
+/** Сумма для граф 4–7 формы ССРСС: нулевые значения не выводятся (как в бумажной форме). */
+function ssrMoney(v: number): string {
+  return v ? v.toLocaleString("ru-RU", { maximumFractionDigits: 2 }) : "";
+}
+
+function SsrssTotalsRow({
+  label,
+  totals,
+  className = "",
+}: {
+  label: string;
+  totals: SsrTotals;
+  className?: string;
+}) {
+  return (
+    <tr className={className}>
+      <td colSpan={3} className="border-b border-slate-100 px-2 py-1.5 text-right font-semibold text-slate-900">
+        {label}
+      </td>
+      <td className="border-b border-slate-100 px-2 py-1.5 text-right font-semibold tabular-nums text-slate-900">
+        {ssrMoney(totals.building)}
+      </td>
+      <td className="border-b border-slate-100 px-2 py-1.5 text-right font-semibold tabular-nums text-slate-900">
+        {ssrMoney(totals.mounting)}
+      </td>
+      <td className="border-b border-slate-100 px-2 py-1.5 text-right font-semibold tabular-nums text-slate-900">
+        {ssrMoney(totals.equipment)}
+      </td>
+      <td className="border-b border-slate-100 px-2 py-1.5 text-right font-semibold tabular-nums text-slate-900">
+        {ssrMoney(totals.other)}
+      </td>
+      <td className="border-b border-slate-100 px-2 py-1.5 text-right font-semibold tabular-nums text-slate-900">
+        {fmt(totals.total)}
+      </td>
+    </tr>
+  );
+}
+
+function SsrssChapterRows({ ch }: { ch: SsrChapter }) {
+  const title = ch.custom_name
+    ? `${ch.name} (уточнение заказчика: ${ch.custom_name})`
+    : ch.name || `Глава ${ch.num}`;
+  return (
+    <Fragment key={ch.num}>
+      <tr className="bg-slate-50">
+        <td colSpan={8} className="border-b border-slate-100 px-2 py-1.5 font-semibold text-slate-800">
+          Глава {ch.num}. {title}
+        </td>
+      </tr>
+      {ch.rows.map((r, i) => (
+        <tr key={i} className="text-slate-900">
+          <td className="border-b border-slate-50 px-2 py-1.5">{r.num || i + 1}</td>
+          <td className="border-b border-slate-50 px-2 py-1.5 font-mono text-xs">
+            {r.reason || "—"}
+          </td>
+          <td className="border-b border-slate-50 px-2 py-1.5">
+            <span className="mr-1.5 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+              {r.kind}
+            </span>
+            {r.name || "—"}
+            {r.link && <span className="ml-2 text-xs text-slate-400">файл: {r.link}</span>}
+          </td>
+          <td className="border-b border-slate-50 px-2 py-1.5 text-right tabular-nums">{ssrMoney(r.building)}</td>
+          <td className="border-b border-slate-50 px-2 py-1.5 text-right tabular-nums">{ssrMoney(r.mounting)}</td>
+          <td className="border-b border-slate-50 px-2 py-1.5 text-right tabular-nums">{ssrMoney(r.equipment)}</td>
+          <td className="border-b border-slate-50 px-2 py-1.5 text-right tabular-nums">{ssrMoney(r.other)}</td>
+          <td className="border-b border-slate-50 px-2 py-1.5 text-right tabular-nums">{fmt(r.total)}</td>
+        </tr>
+      ))}
+      <SsrssTotalsRow label={`Итого по главе ${ch.num}`} totals={ch.summary} className="bg-slate-50/60" />
+      {ch.sub_summary && (
+        <SsrssTotalsRow
+          label={`Итого по главам 1–${ch.num}`}
+          totals={ch.sub_summary}
+          className="bg-slate-50/60"
+        />
+      )}
+    </Fragment>
+  );
+}
+
+function SsrssView({ doc }: { doc: PackageDocument }) {
+  const ssr = doc.ssr;
+  if (!ssr) return null;
+
+  const hasPriceLevel = Boolean(ssr.price_year || ssr.price_quarter);
+
+  return (
+    <>
+      {/* Шапка: уровень цен и заказчик */}
+      <div className="mb-4 grid gap-3 md:grid-cols-2">
+        <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+          <div className="text-xs font-medium uppercase tracking-wide text-slate-400">
+            Уровень цен
+          </div>
+          <div className="mt-1 text-sm text-slate-900">
+            {hasPriceLevel && (
+              <>
+                {ssr.price_year && <>{ssr.price_year} год</>}
+                {ssr.price_quarter && <>, {ssr.price_quarter} квартал — </>}
+              </>
+            )}
+            <b>{ssr.basic_price ? "базисный уровень цен" : "текущий уровень цен"}</b>
+          </div>
+          {(ssr.created || ssr.approved) && (
+            <div className="mt-0.5 text-xs text-slate-500">
+              {ssr.created && <>Составлен: {ssr.created}</>}
+              {ssr.created && ssr.approved && " · "}
+              {ssr.approved && <>Утверждён: {ssr.approved}</>}
+            </div>
+          )}
+        </div>
+        <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+          <div className="text-xs font-medium uppercase tracking-wide text-slate-400">
+            Заказчик
+          </div>
+          <div className="mt-1 text-sm text-slate-900">{ssr.customer || "—"}</div>
+        </div>
+      </div>
+
+      {/* Форма ССРСС: графы 4–8, главы 1–14, итого по главам и нарастающим итогом */}
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-sm">
+          <thead>
+            <tr className="text-left text-xs uppercase tracking-wide text-slate-500">
+              <th className="w-16 border-b border-slate-100 px-2 py-2">№ строки</th>
+              <th className="w-44 border-b border-slate-100 px-2 py-2">№ смет / обоснование</th>
+              <th className="border-b border-slate-100 px-2 py-2">Наименование</th>
+              <th className="w-28 border-b border-slate-100 px-2 py-2 text-right">Строит. работы</th>
+              <th className="w-28 border-b border-slate-100 px-2 py-2 text-right">Монтажные работы</th>
+              <th className="w-28 border-b border-slate-100 px-2 py-2 text-right">Оборудование</th>
+              <th className="w-28 border-b border-slate-100 px-2 py-2 text-right">Прочие</th>
+              <th className="w-28 border-b border-slate-100 px-2 py-2 text-right">Всего</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ssr.chapters.map((ch) => (
+              <SsrssChapterRows key={ch.num} ch={ch} />
+            ))}
+            <SsrssTotalsRow
+              label="Всего по сводному сметному расчету"
+              totals={ssr.grand_total}
+              className="bg-slate-100"
+            />
+          </tbody>
+        </table>
+      </div>
+
+      {/* Подписи */}
+      {(ssr.signatures ?? []).length > 0 && (
+        <PzSection title="Подписи">
+          <div className="grid gap-1 text-sm md:grid-cols-2">
+            {ssr.signatures!.map((s, i) => (
+              <div key={i} className="flex gap-2">
+                <span className="w-44 shrink-0 text-slate-400">{s.role}:</span>
+                <span className="text-slate-900">
+                  {s.name}
+                  {s.position && <span className="text-slate-500"> — {s.position}</span>}
+                  {s.department && <span className="text-slate-500"> ({s.department})</span>}
+                </span>
+              </div>
+            ))}
+          </div>
+        </PzSection>
+      )}
+    </>
   );
 }
 

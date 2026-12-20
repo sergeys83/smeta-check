@@ -823,11 +823,8 @@ function DocumentView({ doc }: { doc: PackageDocument }) {
       {doc.pz && <PzSections doc={doc} />}
 
       {doc.pzp && <PzpSections doc={doc} />}
-<<<<<<< ours
-=======
 
       {doc.ssr && <SsrssView doc={doc} />}
->>>>>>> theirs
 
       {!doc.ssr && costs && (
         <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">

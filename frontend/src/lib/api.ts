@@ -77,8 +77,8 @@ export interface PackageDocument {
   costs?: DocCosts;
   items?: DocItem[];
   pz?: PzData;
+  pzp?: PzpData;
   project_documents?: PzProjectDocument[];
-  not_parsed?: boolean; // ПЗ проектная: содержимое не разбирается
 }
 
 /** Проектный документ в составе ПЗ (ProjectDocumentationContent/ProjectDocument). */
@@ -114,6 +114,76 @@ export interface PzData {
   is_correction?: boolean;
   designer_note?: string[];
   project_documents?: PzProjectDocument[];
+}
+
+/** Раздел проектной документации в ПЗ проектной (SectionN). */
+export interface PzpSectionData {
+  num: string;
+  name: string;
+  not_developed: boolean;
+  groups: { label: string; docs: PzpDocument[] }[];
+}
+
+/** Документ в составе раздела ПЗ проектной (tProjectDocument). */
+export interface PzpDocument {
+  name?: string;
+  code?: string;
+  files?: string[];
+  sign_files?: string[];
+  participants?: string[];
+}
+
+/** Документ-основание / исходно-разрешительный / изыскания (tDocument). */
+export interface PzpRefDocument {
+  type?: string;
+  name?: string;
+  num?: string;
+  date?: string;
+  author?: string;
+  files?: string[];
+}
+
+/** Организация / ИП / физлицо в шапке ПЗ проектной. */
+export interface PzpParticipant {
+  kind?: string;
+  name?: string;
+  abbreviated?: string;
+  ogrn?: string;
+  inn?: string;
+  kpp?: string;
+  email?: string;
+  role?: string;
+}
+
+/** Структурированные данные ПЗ проектной документации (ExplanatoryNote 01.07). */
+export interface PzpData {
+  schema_version?: string;
+  note_num?: string;
+  note_year?: string;
+  issue_author?: PzpParticipant;
+  participants?: PzpParticipant[];
+  signers?: { role: string; fio: string; nopriz?: string; email?: string }[];
+  object?: {
+    kind?: string;
+    name?: string;
+    construction_type?: string;
+    address?: { region?: string; oktmo_code?: string; oktmo_name?: string; note?: string };
+    functions_note?: string;
+    functions_class?: string;
+    fire_danger?: string;
+    responsibility_level?: string;
+    people_note?: string;
+    renewable_note?: string;
+    tei?: { name: string; measure: string; value: string }[];
+    resources?: { name: string; measure: string; value: string }[];
+  };
+  used_norms?: string[];
+  decision_docs?: PzpRefDocument[];
+  initial_docs?: PzpRefDocument[];
+  survey_docs?: PzpRefDocument[];
+  sections?: PzpSectionData[];
+  designer_notes?: string[];
+  assurance?: string;
 }
 
 export interface AuditSummary {

@@ -141,6 +141,11 @@ def validate_package_xsd(raw_files: list[tuple[str, bytes]]) -> List[AuditIssue]
             ))
             continue
         
+        if etree.QName(root).localname == "ExplanatoryNote":
+            # ПЗ проектной документации (корень ExplanatoryNote): содержимое выводится в UI,
+            # проверки не выполняются
+            continue
+
         if etree.QName(root).localname == "Document" and root.get("Generator") == "GrandSmeta":
             issues.append(AuditIssue(
                 rule_code="XSD-GSFX",

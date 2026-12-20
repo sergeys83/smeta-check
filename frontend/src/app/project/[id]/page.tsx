@@ -32,7 +32,14 @@ import {
   TriangleAlert,
   UploadCloud,
 } from "lucide-react";
-import { api, type AuditRule, type AuditResponse, type PackageDocument } from "@/lib/api";
+import {
+  api,
+  type AuditRule,
+  type AuditResponse,
+  type PackageDocument,
+  type PzpRefDocument,
+  type PzpSectionData,
+} from "@/lib/api";
 import { AuditDropzone } from "@/components/AuditDropzone";
 import { RulesSelector } from "@/components/RulesSelector";
 import { ProtocolTable } from "@/components/ProtocolTable";
@@ -813,11 +820,7 @@ function DocumentView({ doc }: { doc: PackageDocument }) {
 
       {doc.pz && <PzSections doc={doc} />}
 
-      {doc.doc_type === "ПЗ проектная" && (
-        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-          Документ добавлен в структуру проекта. Содержимое не разбирается, в проверки не включается.
-        </div>
-      )}
+      {doc.pzp && <PzpSections doc={doc} />}
 
       {costs && (
         <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
@@ -1194,6 +1197,264 @@ function PzSections({ doc }: { doc: PackageDocument }) {
                 {t}
               </p>
             ))}
+          </div>
+        </PzSection>
+      )}
+    </>
+  );
+}
+
+/* ============ Вид пояснительной записки проектной документации (ПЗ проектная) ============ */
+
+function pzpAddress(addr?: { region?: string; oktmo_code?: string; oktmo_name?: string; note?: string }): string {
+  if (!addr) return "—";
+  const parts = [
+    addr.region && `регион ${addr.region}`,
+    addr.oktmo_name,
+    addr.oktmo_code && !addr.oktmo_name && `ОКТМО ${addr.oktmo_code}`,
+  ].filter(Boolean) as string[];
+  const main = parts.length ? parts.join(", ") : "—";
+  return addr.note ? `${main} — ${addr.note}` : main;
+}
+
+function PzpRefDocsTable({ docs }: { docs: PzpRefDocument[] }) {
+  if (!docs.length) return null;
+  return (
+    <div className="max-h-80 overflow-y-auto rounded-lg border border-slate-100">
+      <table className="w-full border-collapse text-sm">
+        <thead className="sticky top-0 bg-white">
+          <tr className="text-left text-xs uppercase tracking-wide text-slate-500">
+            <th className="border-b border-slate-100 px-3 py-2 w-16">Код</th>
+            <th className="border-b border-slate-100 px-3 py-2">Наименование</th>
+            <th className="border-b border-slate-100 px-3 py-2 w-36">№</th>
+            <th className="border-b border-slate-100 px-3 py-2 w-28">Дата</th>
+            <th className="border-b border-slate-100 px-3 py-2 w-48">Кем выдан</th>
+            <th className="border-b border-slate-100 px-3 py-2 w-10 text-right">Файлы</th>
+          </tr>
+        </thead>
+        <tbody>
+          {docs.map((d, i) => (
+            <tr key={i} className="text-slate-900">
+              <td className="border-b border-slate-50 px-3 py-1.5 font-mono text-xs">{d.type || "—"}</td>
+              <td className="border-b border-slate-50 px-3 py-1.5">{d.name || "—"}</td>
+              <td className="border-b border-slate-50 px-3 py-1.5 font-mono text-xs">{d.num || "—"}</td>
+              <td className="border-b border-slate-50 px-3 py-1.5">{d.date || "—"}</td>
+              <td className="border-b border-slate-50 px-3 py-1.5 text-xs text-slate-600">{d.author || "—"}</td>
+              <td className="border-b border-slate-50 px-3 py-1.5 text-right text-slate-500">
+                {(d.files?.length ?? 0) || "—"}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function PzpSections({ doc }: { doc: PackageDocument }) {
+  const pzp = doc.pzp;
+  if (!pzp) return null;
+  const obj = pzp.object;
+  const sections = pzp.sections ?? [];
+  const totalDocs = sections.reduce(
+    (acc, s) => acc + s.groups.reduce((n, g) => n + g.docs.length, 0),
+    0,
+  );
+
+  return (
+    <>
+      {/* Шапка: составители и подписанты */}
+      <div className="mb-4 grid gap-3 md:grid-cols-2">
+        <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+          <div className="text-xs font-medium uppercase tracking-wide text-slate-400">
+            Шифр пояснительной записки
+          </div>
+          <div className="mt-1 text-sm text-slate-900">
+            <b>{pzp.note_num || "—"}</b>
+            <span className="mx-2 text-slate-300">→</span>
+            год <b>{pzp.note_year || "—"}</b>
+            {pzp.schema_version && (
+              <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500">
+                схема {pzp.schema_version}
+              </span>
+            )}
+          </div>
+          {pzp.issue_author?.name && (
+            <div className="mt-1 text-xs text-slate-500">
+              Генеральный проектировщик:{" "}
+              <span className="text-slate-900">{pzp.issue_author.abbreviated || pzp.issue_author.name}</span>
+              {pzp.issue_author.inn && <span className="text-slate-400"> (ИНН {pzp.issue_author.inn})</span>}
+            </div>
+          )}
+          {(pzp.participants ?? []).map((p, i) => (
+            <div key={i} className="mt-0.5 text-xs text-slate-500">
+              {p.role}: <span className="text-slate-900">{p.abbreviated || p.name}</span>
+            </div>
+          ))}
+        </div>
+        <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+          <div className="text-xs font-medium uppercase tracking-wide text-slate-400">
+            Подписали документацию
+          </div>
+          {(pzp.signers ?? []).length ? (
+            <ul className="mt-1 space-y-0.5 text-sm text-slate-900">
+              {pzp.signers!.map((s, i) => (
+                <li key={i}>
+                  {s.fio || "—"}
+                  <span className="text-xs text-slate-400">
+                    {" "}
+                    — {s.role}
+                    {s.nopriz ? `, НОПРИЗ: ${s.nopriz}` : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-sm text-slate-500">—</p>
+          )}
+        </div>
+      </div>
+
+      {/* Объект капитального строительства */}
+      {obj && (obj.name || obj.tei?.length) && (
+        <PzSection title="Объект капитального строительства">
+          <div className="overflow-hidden rounded-lg border border-slate-100">
+            <dl className="grid gap-x-6 gap-y-1.5 border-b border-slate-100 bg-white p-3 text-sm sm:grid-cols-2">
+              {obj.kind && <Row label="Тип объекта" value={obj.kind} />}
+              {obj.construction_type && <Row label="Вид работ" value={obj.construction_type} />}
+              <Row label="Адрес" value={pzpAddress(obj.address)} />
+              {obj.functions_note && <Row label="Назначение" value={obj.functions_note} />}
+              {obj.functions_class && <Row label="Код классификатора" value={obj.functions_class} />}
+              {obj.fire_danger && <Row label="Категория пожарной опасности" value={obj.fire_danger} />}
+              {obj.responsibility_level && <Row label="Уровень ответственности" value={obj.responsibility_level} />}
+              {obj.people_note && <Row label="Пребывание людей" value={obj.people_note} />}
+              {obj.renewable_note && <Row label="Возобновляемые источники" value={obj.renewable_note} />}
+            </dl>
+            {obj.tei && obj.tei.length > 0 && (
+              <table className="w-full border-collapse text-sm">
+                <thead>
+                  <tr className="text-left text-xs uppercase tracking-wide text-slate-500">
+                    <th className="border-b border-slate-100 px-3 py-2">Показатель</th>
+                    <th className="border-b border-slate-100 px-3 py-2 w-16">Ед.</th>
+                    <th className="border-b border-slate-100 px-3 py-2 text-right w-28">Значение</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {obj.tei.map((t, i) => (
+                    <tr key={i} className="text-slate-900">
+                      <td className="border-b border-slate-50 px-3 py-1.5">{t.name}</td>
+                      <td className="border-b border-slate-50 px-3 py-1.5">{t.measure}</td>
+                      <td className="border-b border-slate-50 px-3 py-1.5 text-right tabular-nums">{t.value}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {obj.resources && obj.resources.length > 0 && (
+              <div className="border-t border-slate-100 p-3 text-sm text-slate-900">
+                <span className="text-xs font-medium uppercase tracking-wide text-slate-400">
+                  Потребность в ресурсах:{" "}
+                </span>
+                {obj.resources.map((r, i) => (
+                  <span key={i} className="mr-3">
+                    {r.name} — {r.value} {r.measure}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </PzSection>
+      )}
+
+      {/* Документы-основания и исходно-разрешительная документация */}
+      {(pzp.decision_docs ?? []).length > 0 && (
+        <PzSection title={`Документы-основания (${pzp.decision_docs!.length})`}>
+          <PzpRefDocsTable docs={pzp.decision_docs!} />
+        </PzSection>
+      )}
+      {(pzp.initial_docs ?? []).length > 0 && (
+        <PzSection title={`Исходно-разрешительная документация (${pzp.initial_docs!.length})`}>
+          <PzpRefDocsTable docs={pzp.initial_docs!} />
+        </PzSection>
+      )}
+      {(pzp.survey_docs ?? []).length > 0 && (
+        <PzSection title={`Инженерные изыскания (${pzp.survey_docs!.length})`}>
+          <PzpRefDocsTable docs={pzp.survey_docs!} />
+        </PzSection>
+      )}
+
+      {/* Применённые нормативы */}
+      {(pzp.used_norms ?? []).length > 0 && (
+        <PzSection title="Применённые нормативные документы">
+          <div className="rounded-lg border border-slate-100 bg-slate-50 p-3 text-sm text-slate-900">
+            {pzp.used_norms!.map((n, i) => (
+              <p key={i} className="whitespace-pre-wrap">
+                {n}
+              </p>
+            ))}
+          </div>
+        </PzSection>
+      )}
+
+      {/* Состав разделов проектной документации */}
+      {sections.length > 0 && (
+        <PzSection title={`Разделы проектной документации (${sections.length}, документов: ${totalDocs})`}>
+          <div className="space-y-2">
+            {sections.map((s: PzpSectionData) => (
+              <details key={s.num} className="rounded-lg border border-slate-100 bg-white" open>
+                <summary className="cursor-pointer select-none px-3 py-2 text-sm font-medium text-slate-900">
+                  Раздел {s.num}. {s.name}
+                  {s.not_developed && (
+                    <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-400">
+                      не разрабатывался
+                    </span>
+                  )}
+                </summary>
+                {s.groups.map((g, gi) => (
+                  <div key={gi} className="border-t border-slate-50 px-3 py-2">
+                    {g.label && (
+                      <div className="mb-1 text-xs font-medium uppercase tracking-wide text-slate-400">{g.label}</div>
+                    )}
+                    {g.docs.map((d, di) => (
+                      <div key={di} className="flex flex-wrap items-baseline gap-x-2 py-0.5 text-sm text-slate-900">
+                        <span className="font-mono text-xs text-slate-500">{d.code || "—"}</span>
+                        <span>{d.name || "—"}</span>
+                        {d.files && d.files.length > 0 && (
+                          <span className="text-xs text-slate-400" title={d.files.join("\n")}>
+                            файлов: {d.files.length}
+                          </span>
+                        )}
+                        {d.participants && d.participants.length > 0 && (
+                          <span className="text-xs text-slate-400" title={d.participants.join(", ")}>
+                            исполнители: {d.participants.length}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </details>
+            ))}
+          </div>
+        </PzSection>
+      )}
+
+      {/* Тексты разработчика */}
+      {(pzp.designer_notes ?? []).length > 0 && (
+        <PzSection title="Описание разработчика">
+          <div className="rounded-lg border border-slate-100 bg-slate-50 p-3 text-sm text-slate-900">
+            {pzp.designer_notes!.map((t, i) => (
+              <p key={i} className="whitespace-pre-wrap">
+                {t}
+              </p>
+            ))}
+          </div>
+        </PzSection>
+      )}
+      {pzp.assurance && (
+        <PzSection title="Заверение проектной организации">
+          <div className="rounded-lg border border-slate-100 bg-slate-50 p-3 text-sm text-slate-900">
+            <p className="whitespace-pre-wrap">{pzp.assurance}</p>
           </div>
         </PzSection>
       )}

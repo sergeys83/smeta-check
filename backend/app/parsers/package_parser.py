@@ -866,6 +866,371 @@ def _extract_common_header_meta(root: etree._Element) -> dict:
 
 
 
+# ============ ПЗ ПРОЕКТНОЙ ДОКУМЕНТАЦИИ (схема ExplanatoryNote 01.07) ============
+# Только разбор для отображения формы и содержимого; в проверки документ не включается.
+
+PZP_OBJECT_KIND_MAP = {
+    "NonIndustrialObject": "Объект непроизводственного назначения",
+    "IndustrialObject": "Объект производственного назначения",
+    "LinearObject": "Линейный объект",
+}
+
+PZP_SECTION_NAMES = {
+    # нелинейный объект: разделы 2-13 (ПП РФ №87)
+    "nl": {
+        "2": "Схема планировочной организации земельного участка",
+        "3": "Объемно-планировочные и архитектурные решения",
+        "4": "Конструктивные решения",
+        "5": "Сведения об инженерном оборудовании, о сетях и системах инженерно-технического обеспечения",
+        "6": "Технологические решения",
+        "7": "Проект организации строительства (в том числе проект организации работ по сносу объекта)",
+        "8": "Мероприятия по охране окружающей среды",
+        "9": "Мероприятия по обеспечению пожарной безопасности",
+        "10": "Требования к обеспечению безопасной эксплуатации объектов капитального строительства",
+        "11": "Мероприятия по обеспечению доступа инвалидов к объекту капитального строительства",
+        "12": "Смета на строительство, реконструкцию, капитальный ремонт, снос объекта капитального строительства",
+        "13": "Иная документация в случаях, предусмотренных законодательными и иными нормативными правовыми актами",
+    },
+    # линейный объект: разделы 2-10
+    "lin": {
+        "2": "Проект полосы отвода",
+        "3": "Технологические и конструктивные решения линейного объекта. Искусственные сооружения",
+        "4": "Здания, строения и сооружения, входящие в инфраструктуру линейного объекта",
+        "5": "Проект организации строительства",
+        "6": "Мероприятия по охране окружающей среды",
+        "7": "Мероприятия по обеспечению пожарной безопасности",
+        "8": "Требования к обеспечению безопасной эксплуатации линейного объекта",
+        "9": "Смета на строительство, реконструкцию, капитальный ремонт, снос объекта капитального строительства",
+        "10": "Иная документация в случаях, предусмотренных законодательными и иными нормативными правовыми актами",
+    },
+}
+
+PZP_SECTION5_BLOCKS = {
+    "ElectricitySupply": "Электроснабжение",
+    "WaterSupply": "Водоснабжение",
+    "WaterRemoval": "Водоотведение",
+    "HeatingVentilation": "Отопление, вентиляция и кондиционирование воздуха",
+    "Communication": "Связь",
+    "GasSupply": "Газоснабжение",
+}
+
+PZP_ESTIMATE_BLOCKS = {
+    "EstimateExplanatoryNote": "Пояснительная записка к сметной документации",
+    "SummaryEstimate": "Сводный сметный расчет",
+    "ObjectEstimates": "Объектные сметные расчеты",
+    "LocalEstimates": "Локальные сметные расчеты",
+    "CostsEstimates": "Сметные расчеты на отдельные виды затрат",
+}
+
+PZP_OTHER_BLOCKS = {
+    "IndustrialSafetyDeclaration": "Декларация промышленной безопасности",
+    "HydraulicStructuresSafetyDeclaration": "Декларация безопасности гидротехнических сооружений",
+    "CivilDefense": "Мероприятия по гражданской обороне",
+    "CounteringTerrorism": "Мероприятия по противодействию терроризму",
+    "RadiationNuclearSafety": "Мероприятия по радиационной и ядерной безопасности",
+    "SanitarySafety": "Санитарно-эпидемиологические требования",
+    "CulturalHeritageSites": "Объекты культурного наследия",
+    "LandsReclamation": "Рекультивация земель",
+    "BiologicalResourcesImpact": "Воздействие на биологические ресурсы",
+    "OtherDocuments": "Иные документы",
+}
+
+PZP_SIGNER_ROLES = {
+    "ChiefProjectEngineer": "Главный инженер проекта",
+    "ChiefProjectArchitect": "Главный архитектор проекта",
+    "ChiefProjectEngineerSurvey": "Главный инженер проекта изысканий",
+    "Signer": "Подписант",
+}
+
+
+def _pzp_localname(el) -> str:
+    try:
+        return etree.QName(el).localname
+    except ValueError:
+        return el.tag
+
+
+def _pzp_fio(node) -> str:
+    """ФИО из элементов Surname/Name/Patronymic."""
+    if node is None:
+        return ""
+    parts = [_txt(node, f"./*[local-name()='{t}']") for t in ("Surname", "Name", "Patronymic")]
+    return " ".join(p for p in parts if p)
+
+
+def _pzp_org_or_person(node) -> dict:
+    """Организация / ИП / физическое лицо (tAuthor, tTechnicalCustomer, Developer...)."""
+    if node is None:
+        return {}
+    org = _find_first(node, "./*[local-name()='Organization']")
+    ip = _find_first(node, "./*[local-name()='IP']")
+    if org is not None:
+        return {
+            "kind": "Организация",
+            "name": _txt(org, "./*[local-name()='FullName']") or _txt(org, "./*[local-name()='AbbreviatedName']"),
+            "abbreviated": _txt(org, "./*[local-name()='AbbreviatedName']"),
+            "ogrn": _txt(org, "./*[local-name()='OGRN']"),
+            "inn": _txt(org, "./*[local-name()='INN']"),
+            "kpp": _txt(org, "./*[local-name()='KPP']"),
+            "email": _txt(org, "./*[local-name()='Email']"),
+        }
+    if ip is not None:
+        return {
+            "kind": "ИП",
+            "name": _txt(ip, "./*[local-name()='FullName']") or _pzp_fio(ip),
+            "abbreviated": _txt(ip, "./*[local-name()='AbbreviatedName']"),
+            "ogrn": _txt(ip, "./*[local-name()='OGRNIP']") or _txt(ip, "./*[local-name()='OGRN']"),
+            "inn": _txt(ip, "./*[local-name()='INN']"),
+            "kpp": "",
+            "email": _txt(ip, "./*[local-name()='Email']"),
+        }
+    fio = _pzp_fio(node)
+    if fio or _txt(node, "./*[local-name()='Email']"):
+        return {
+            "kind": "Физическое лицо",
+            "name": fio,
+            "abbreviated": "",
+            "ogrn": "",
+            "inn": "",
+            "kpp": "",
+            "email": _txt(node, "./*[local-name()='Email']"),
+        }
+    return {}
+
+
+def _pzp_file_list(node, tag: str) -> list[str]:
+    """Список 'FileName (FileFormat)' из прямых дочерних элементов tag (File / SignFile)."""
+    out = []
+    for f in node.xpath(f"./*[local-name()='{tag}']"):
+        name = _txt(f, "./*[local-name()='FileName']")
+        if not name:
+            continue
+        fmt = _txt(f, "./*[local-name()='FileFormat']")
+        out.append(f"{name} ({fmt})" if fmt else name)
+    return out
+
+
+def _pzp_project_doc(node) -> dict:
+    """Документ проектной документации (tProjectDocument): DocName, DocNumber, участники, файлы."""
+    participants = []
+    for p in node.xpath("./*[local-name()='ProjectDocParticipants']/*[local-name()='DocParticipant']"):
+        fio = _pzp_fio(p)
+        nopriz = _txt(p, "./*[local-name()='NOPRIZNumber']")
+        participants.append(f"{fio} (НОПРИЗ: {nopriz})" if nopriz else fio)
+    return {
+        "name": _txt(node, "./*[local-name()='DocName']"),
+        "code": _txt(node, "./*[local-name()='DocNumber']"),
+        "files": _pzp_file_list(node, "File"),
+        "sign_files": _pzp_file_list(node, "SignFile"),
+        "participants": participants,
+    }
+
+
+def _pzp_doc_list(root, block_tag: str) -> list[dict]:
+    """Список tDocument из блока ProjectDecisionDocuments / ProjectInitialDocuments / EngineeringSurveyDocuments."""
+    out = []
+    for d in root.xpath(f"./*[local-name()='{block_tag}']/*[local-name()='Document']"):
+        out.append({
+            "type": _txt(d, "./*[local-name()='DocType']"),
+            "name": _txt(d, "./*[local-name()='DocName']"),
+            "num": _txt(d, "./*[local-name()='DocNumber']"),
+            "date": _txt(d, "./*[local-name()='DocDate']"),
+            "author": _txt(d, "./*[local-name()='DocIssueAuthor']"),
+            "files": _pzp_file_list(d, "File"),
+        })
+    return out
+
+
+def _pzp_text_block(node) -> list[str]:
+    """Текст из tTextBlock (SubTitle/Text), без изображений и таблиц."""
+    if node is None:
+        return []
+    parts = []
+    subtitle = _txt(node, "./*[local-name()='SubTitle']")
+    if subtitle:
+        parts.append(subtitle)
+    for t in node.xpath("./*[local-name()='Text']"):
+        text = (t.text or "").strip()
+        if text:
+            parts.append(text)
+    return parts
+
+
+def _parse_pzp_object(root) -> dict:
+    """Блок объекта капитального строительства (NonIndustrialObject / IndustrialObject / LinearObject)."""
+    obj = None
+    kind = ""
+    for kind_tag, kind_name in PZP_OBJECT_KIND_MAP.items():
+        obj = _find_first(root, f"./*[local-name()='{kind_tag}']")
+        if obj is not None:
+            kind = kind_name
+            break
+    if obj is None:
+        return {}
+
+    tei = []
+    for tag in ("PowerIndicator", "TEI"):
+        for t in obj.xpath(f"./*[local-name()='{tag}']"):
+            tei.append({
+                "name": _txt(t, "./*[local-name()='Name']"),
+                "measure": _txt(t, "./*[local-name()='Measure']"),
+                "value": _txt(t, "./*[local-name()='Value']"),
+            })
+
+    resources = []
+    for r in obj.xpath("./*[local-name()='Resources']/*[local-name()='Resource']"):
+        resources.append({
+            "name": _txt(r, "./*[local-name()='Name']"),
+            "measure": _txt(r, "./*[local-name()='Measure']"),
+            "value": _txt(r, "./*[local-name()='Value']"),
+        })
+
+    addr_node = _find_first(obj, "./*[local-name()='Address']/*[local-name()='RussianAddress']")
+    if addr_node is None:
+        addr_node = _find_first(obj, "./*[local-name()='Address']/*[local-name()='ForeignAddress']")
+    address = {}
+    if addr_node is not None:
+        address = {
+            "region": _txt(addr_node, "./*[local-name()='RegionCode']"),
+            "oktmo_code": _txt(addr_node, "./*[local-name()='OKTMOCode']"),
+            "oktmo_name": _txt(addr_node, "./*[local-name()='OKTMOName']"),
+            "note": _txt(addr_node, "./*[local-name()='Note']"),
+        }
+
+    return {
+        "kind": kind,
+        "name": _txt(obj, "./*[local-name()='Name']"),
+        "construction_type": CONSTRUCTION_TYPE_MAP.get(_txt(obj, "./*[local-name()='ConstructionType']"), _txt(obj, "./*[local-name()='ConstructionType']")),
+        "address": address,
+        "functions_note": _txt(obj, "./*[local-name()='Functions']/*[local-name()='FunctionsNote']"),
+        "functions_class": _txt(obj, "./*[local-name()='Functions']/*[local-name()='FunctionsClass']"),
+        "fire_danger": _txt(obj, "./*[local-name()='FireDangerCategory']"),
+        "responsibility_level": _txt(obj, "./*[local-name()='ResponsibilityLevel']"),
+        "people_note": _txt(obj, "./*[local-name()='PeoplePermanentStay']/*[local-name()='Text']"),
+        "renewable_note": _txt(obj, "./*[local-name()='RenewableSourceInfo']/*[local-name()='Text']"),
+        "tei": tei,
+        "resources": resources,
+    }
+
+
+def _parse_pzp_sections(proj_node) -> list[dict]:
+    """Разделы проектной документации: SectionN -> NotDeveloped / SectionContent (Document, SubSection, блоки)."""
+    sections = []
+    for sec in proj_node:
+        tag = _pzp_localname(sec)
+        m = re.match(r"Section(\d+)$", tag)
+        if not m:
+            continue
+        num = m.group(1)
+
+        not_dev = _txt(sec, "./*[local-name()='NotDeveloped']")
+        if not_dev:
+            sections.append({"num": num, "name": "", "not_developed": True, "groups": []})
+            continue
+
+        content = _find_first(sec, "./*[local-name()='SectionContent']")
+        if content is None:
+            continue
+
+        groups = []
+        for block in content:
+            bname = _pzp_localname(block)
+            if bname == "Document":
+                groups.append({"label": "", "docs": [_pzp_project_doc(block)]})
+            elif bname == "SubSection":
+                groups.append({
+                    "label": block.get("Name") or "Подраздел",
+                    "docs": [_pzp_project_doc(d) for d in block.xpath("./*[local-name()='Document']")],
+                })
+            else:
+                label = (
+                    PZP_SECTION5_BLOCKS.get(bname)
+                    or PZP_ESTIMATE_BLOCKS.get(bname)
+                    or PZP_OTHER_BLOCKS.get(bname)
+                    or bname
+                )
+                docs = [_pzp_project_doc(d) for d in block.xpath("./*[local-name()='Document']")]
+                for sub in block.xpath("./*[local-name()='SubSection']"):
+                    docs.extend(_pzp_project_doc(d) for d in sub.xpath("./*[local-name()='Document']"))
+                if docs:
+                    groups.append({"label": label, "docs": docs})
+        sections.append({"num": num, "name": "", "not_developed": False, "groups": groups})
+    return sections
+
+
+def _parse_pz_project(root, filename: str, construction_name: str, object_name: str, header_meta: dict) -> dict:
+    """Полный разбор ПЗ проектной документации (корень ExplanatoryNote, схема 01.07).
+
+    Только вывод формы и содержимого; в перекрестные проверки и XSD-валидацию документ не включается.
+    """
+    full_num = _txt(root, "./*[local-name()='ExplanatoryNoteNumber']") or Path(filename).stem
+
+    obj = _parse_pzp_object(root)
+
+    participants = []
+    for el in root:
+        tag = _pzp_localname(el)
+        if tag in ("Developer", "TechnicalCustomer"):
+            info = _pzp_org_or_person(el)
+            if info:
+                info["role"] = "Застройщик" if tag == "Developer" else "Технический заказчик"
+                participants.append(info)
+
+    signers = []
+    for s in root.xpath("./*[local-name()='Signers']/*"):
+        role = PZP_SIGNER_ROLES.get(_pzp_localname(s), "Подписант")
+        signers.append({
+            "role": role,
+            "fio": _pzp_fio(s),
+            "nopriz": _txt(s, "./*[local-name()='NOPRIZNumber']"),
+            "email": _txt(s, "./*[local-name()='Email']"),
+        })
+
+    # Разделы ПД: имена берём по типу объекта
+    proj_node = _find_first(root, ".//*[local-name()='ProjectDocumentation']")
+    names_map = PZP_SECTION_NAMES["lin"] if obj.get("kind") == "Линейный объект" else PZP_SECTION_NAMES["nl"]
+    sections = _parse_pzp_sections(proj_node) if proj_node is not None else []
+    for s in sections:
+        s["name"] = names_map.get(s["num"], f"Раздел {s['num']}")
+
+    designer_notes = []
+    for dn in root.xpath("./*[local-name()='DesignerNote']"):
+        designer_notes.extend(_pzp_text_block(dn))
+    assurance_parts = _pzp_text_block(_find_first(root, "./*[local-name()='DesignerAssurance']"))
+
+    return {
+        "doc_type": "ПЗ проектная",
+        "filename": filename,
+        "short_num": _short_num(full_num, filename),
+        "full_num": full_num,
+        "name": obj.get("name") or object_name or construction_name or "Пояснительная записка (проектная документация)",
+        "construction_name": construction_name,
+        "object_name": object_name,
+        **header_meta,
+        "pzp": {
+            "schema_version": root.get("SchemaVersion") or "",
+            "note_num": full_num,
+            "note_year": _txt(root, "./*[local-name()='ExplanatoryNoteYear']"),
+            "issue_author": _pzp_org_or_person(_find_first(root, "./*[local-name()='IssueAuthor']")),
+            "participants": participants,
+            "signers": signers,
+            "object": obj,
+            "used_norms": [
+                (n.text or "").strip()
+                for n in root.xpath("./*[local-name()='UsedNorms']/*[local-name()='UsedNorm']")
+                if (n.text or "").strip()
+            ],
+            "decision_docs": _pzp_doc_list(root, "ProjectDecisionDocuments"),
+            "initial_docs": _pzp_doc_list(root, "ProjectInitialDocuments"),
+            "survey_docs": _pzp_doc_list(root, "EngineeringSurveyDocuments"),
+            "sections": sections,
+            "designer_notes": designer_notes,
+            "assurance": " ".join(assurance_parts),
+        },
+        "items": [],
+    }
+
+
 CONSTRUCTION_TYPE_MAP = {
     "1": "Строительство",
     "2": "Реконструкция",
@@ -1137,7 +1502,7 @@ def _extract_pz_extras(root):
 
 
 def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
-    """Разбирает любой документ ГГЭ (ЛС, ОСР, ССР, КА, ВОР, ПЗ сметная) по XSD-схемам Минстроя."""
+    """Разбирает любой документ ГГЭ (ЛС, ОСР, ССР, КА, ВОР, ПЗ сметная, ПЗ проектная) по XSD-схемам Минстроя."""
     root = etree.fromstring(xml_bytes)
     meta_type = _txt(root, ".//*[local-name()='Meta']/*[local-name()='File']/*[local-name()='Type']")
 
@@ -1150,7 +1515,11 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
         "Пояснительная записка": "ПЗ",
         "ПЗ": "ПЗ",
     }
-    doc_type = type_map.get(meta_type, "ЛСР")
+    if etree.QName(root).localname == "ExplanatoryNote":
+        # ПЗ проектной документации: корень ExplanatoryNote, блока Meta/File/Type нет
+        doc_type = "ПЗ проектная"
+    else:
+        doc_type = type_map.get(meta_type, "ЛСР")
 
     if doc_type == "ПЗ":
         # ПЗ двух видов: сметная (содержит блок ExplanatoryNoteEstimate — парсим полностью)
@@ -1418,21 +1787,10 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
         }
 
 
-    # 4a. ПОЯСНИТЕЛЬНАЯ ЗАПИСКА ПРОЕКТНОЙ ДОКУМЕНТАЦИИ — не парсим и не проверяем
+    # 4a. ПОЯСНИТЕЛЬНАЯ ЗАПИСКА ПРОЕКТНОЙ ДОКУМЕНТАЦИИ (ExplanatoryNote 01.07) —
+    #     парсим форму и содержимое для отображения; в проверки не включаем
     if doc_type == "ПЗ проектная":
-        full_num = _txt(root, "./*[local-name()='Num']") or Path(filename).stem
-        return {
-            "doc_type": "ПЗ проектная",
-            "filename": filename,
-            "short_num": _short_num(full_num, filename),
-            "full_num": full_num,
-            "name": construction_name or "Пояснительная записка (проектная документация)",
-            "construction_name": construction_name,
-            "object_name": object_name,
-            **header_meta,
-            "not_parsed": True,
-            "items": [],
-        }
+        return _parse_pz_project(root, filename, construction_name, object_name, header_meta)
 
     # 4b. ПОЯСНИТЕЛЬНАЯ ЗАПИСКА К СМЕТНОЙ ДОКУМЕНТАЦИИ (ПЗ сметная)
     if doc_type == "ПЗ сметная":

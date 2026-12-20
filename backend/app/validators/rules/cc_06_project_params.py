@@ -22,7 +22,7 @@ def _get_reference_construction_name(package: dict, ctx: dict) -> str:
     if ctx.get("construction_name"):
         return str(ctx["construction_name"]).strip()
 
-    for doc_type in ("ССРСС", "ОСР", "ЛСР", "ПЗ СД", "КА", "ВОР"):
+    for doc_type in ("ССРСС", "ОСР", "ЛСР", "ПЗ сметная", "КА", "ВОР"):
         for doc in package.get(doc_type, []):
             name = (doc.get("construction_name") or "").strip()
             if name:
@@ -46,8 +46,8 @@ def _get_reference_object_name(package: dict, ctx: dict, doc: dict) -> str:
                 if osr_obj:
                     return osr_obj
 
-    # 2. Иначе берем первый непустой object_name из ОСР, ССРСС или ПЗ СД
-    for doc_type in ("ОСР", "ССРСС", "ПЗ СД", "ЛСР", "ВОР", "КА"):
+    # 2. Иначе берем первый непустой object_name из ОСР, ССРСС или ПЗ сметная
+    for doc_type in ("ОСР", "ССРСС", "ПЗ сметная", "ЛСР", "ВОР", "КА"):
         for ref_doc in package.get(doc_type, []):
             name = (ref_doc.get("object_name") or "").strip()
             if name:
@@ -63,22 +63,13 @@ def _check_object_name_for_type(
     if not docs:
         return issues
 
-    ref_constr_norm = (
-        _norm_text(_get_reference_construction_name(package, ctx)).lower()
-        if doc_key == "КА"
-        else ""
-    )
-
     for doc in docs:
         expected_raw = _get_reference_object_name(package, ctx, doc)
         if not expected_raw:
             continue
 
         actual_raw = (doc.get("object_name") or "").strip()
-        actual_norm = _norm_text(actual_raw).lower()
-        expected_norm = _norm_text(expected_raw).lower()
-
-        if actual_norm != expected_norm and (not ref_constr_norm or actual_norm != ref_constr_norm):
+        if _norm_text(actual_raw).lower() != _norm_text(expected_raw).lower():
             issues.append(
                 AuditIssue(
                     rule_code=rule_code,
@@ -99,7 +90,6 @@ def _check_object_name_for_type(
                 )
             )
     return issues
-
 
 
 def _check_construction_name_for_type(
@@ -183,12 +173,12 @@ def cc_06_04_object_osr(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CC-06-05",
-    name="Проверка соответствия наименования объекта (ПЗ СД)",
+    name="Проверка соответствия наименования объекта (ПЗ сметная)",
     stage=STAGE,
     group=GROUP,
 )
 def cc_06_05_object_pz(package: dict, ctx: dict) -> List[AuditIssue]:
-    return _check_object_name_for_type(package, ctx, "ПЗ СД", "ПЗ СД", "CC-06-05")
+    return _check_object_name_for_type(package, ctx, "ПЗ сметная", "ПЗ сметная", "CC-06-05")
 
 
 @register_rule(

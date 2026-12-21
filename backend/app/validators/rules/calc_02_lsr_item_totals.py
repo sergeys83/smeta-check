@@ -129,11 +129,24 @@ def calc_02_02_auxiliary_unnormalized_resources(package: dict, ctx: dict) -> Lis
             pos = str(item.get("num", ""))
             code = str(item.get("code") or "").strip()
             name_low = _norm_text(item.get("name"))
+            item_qty = _flt(item.get("qty")) or 1.0
 
-            # По п. 75 Методики № 421/пр база 2% / 3% — оплата труда рабочих (WorkersSalary / ОТ)
-            ot_cur = round(_flt(item.get("ot_cur")), 2)
-            ot_base = round(_flt(item.get("ot_base")), 2)
-            ot_total = ot_cur if ot_cur > 0 else ot_base
+            # По п. 75 Методики № 421/пр база 2% / 3% — оплата труда рабочих по нормам ГЭСНм/ГЭСНмр
+            # (без поправочных коэффициентов на условия производства работ)
+            worker_base_sum = 0.0
+            for sub_r in item.get("resources") or []:
+                if str(sub_r.get("res_type") or "") == "Worker" and not sub_r.get("is_unaccounted"):
+                    r_cons = _flt(sub_r.get("qty_per_unit") or sub_r.get("norm_qty"))
+                    r_price = _flt(sub_r.get("price_cur_unit") or sub_r.get("price_base_unit"))
+                    if r_cons > 0 and r_price > 0:
+                        worker_base_sum += r_cons * item_qty * r_price
+
+            if worker_base_sum > 0:
+                ot_total = round(worker_base_sum, 2)
+            else:
+                ot_cur = round(_flt(item.get("ot_cur")), 2)
+                ot_base = round(_flt(item.get("ot_base")), 2)
+                ot_total = ot_cur if ot_cur > 0 else ot_base
 
             for res in item.get("resources") or []:
                 r_name = _norm_text(res.get("name"))

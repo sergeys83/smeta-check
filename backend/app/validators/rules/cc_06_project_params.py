@@ -29,14 +29,41 @@ def _get_reference_construction_name(package: dict, ctx: dict) -> str:
                 return name
     return ""
 
-
 def _get_reference_object_name(package: dict, ctx: dict, doc: dict) -> str:
     """Определяет эталонное наименование объекта для конкретного документа."""
     if ctx.get("object_name"):
         return str(ctx["object_name"]).strip()
 
-    # 1. Если у документа есть привязка к ОСР по двузначному префиксу (например, ЛСР 01-02-01 -> ОСР 01-02)
+    doc_type = str(doc.get("doc_type") or "").strip()
     short_num = str(doc.get("short_num") or "").strip()
+
+    # 1. Для ЛСР — сверяем строго с соответствующей по шифру (XX-XX) ОСР; если ОСР нет — не сверяем
+    if doc_type == "ЛСР":
+        parts = short_num.split("-")
+        if len(parts) >= 2:
+            osr_num = f"{parts[0]}-{parts[1]}"
+            for osr in package.get("ОСР", []):
+                if str(osr.get("short_num") or "").strip() == osr_num:
+                    return (osr.get("object_name") or "").strip()
+        return ""
+
+    # 2. Для ОСР — сверяем строго с ССРСС (по позиции ОСР в ССРСС или шапке ССРСС); если ССРСС нет — не сверяем
+    if doc_type == "ОСР":
+        ssrss_list = package.get("ССРСС", [])
+        if not ssrss_list:
+            return ""
+        for ssr in ssrss_list:
+            for item in ssr.get("items", []):
+                if str(item.get("short_num") or "").strip() == short_num:
+                    item_name = str(item.get("name") or "").strip()
+                    if item_name:
+                        return item_name
+            ssr_obj = (ssr.get("object_name") or "").strip()
+            if ssr_obj:
+                return ssr_obj
+        return ""
+
+    # 3. Для КАЦ и ПЗ сметная — сверяем с соответствующей ОСР, ССРСС или ПЗ сметная
     parts = short_num.split("-")
     if len(parts) >= 2:
         osr_num = f"{parts[0]}-{parts[1]}"
@@ -46,9 +73,10 @@ def _get_reference_object_name(package: dict, ctx: dict, doc: dict) -> str:
                 if osr_obj:
                     return osr_obj
 
-    # 2. Иначе берем первый непустой object_name из ОСР, ССРСС или ПЗ сметная
-    for doc_type in ("ОСР", "ССРСС", "ПЗ сметная", "ЛСР", "ВОР", "КА"):
-        for ref_doc in package.get(doc_type, []):
+    for ref_type in ("ССРСС", "ПЗ сметная"):
+        for ref_doc in package.get(ref_type, []):
+            if ref_doc is doc:
+                continue
             name = (ref_doc.get("object_name") or "").strip()
             if name:
                 return name
@@ -129,16 +157,6 @@ def _check_construction_name_for_type(
                 )
             )
     return issues
-
-
-@register_rule(
-    code="CC-06-01",
-    name="Проверка соответствия наименования объекта (ВОР)",
-    stage=STAGE,
-    group=GROUP,
-)
-def cc_06_01_object_vor(package: dict, ctx: dict) -> List[AuditIssue]:
-    return _check_object_name_for_type(package, ctx, "ВОР", "ВОР", "CC-06-01")
 
 
 @register_rule(

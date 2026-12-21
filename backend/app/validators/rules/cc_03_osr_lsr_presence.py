@@ -29,6 +29,7 @@ def check_lsr_from_osr_in_package(package: dict, ctx: dict) -> List[AuditIssue]:
                     AuditIssue(
                         rule_code="CC-03-01",
                         filename=osr["filename"],
+                        stage=STAGE,
                         doc_type="ОСР",
                         smeta_num=osr["full_num"],
                         position=str(item.get("num", "")),
@@ -62,6 +63,7 @@ def check_duplicate_lsr_in_osr(package: dict, ctx: dict) -> List[AuditIssue]:
                     AuditIssue(
                         rule_code="CC-03-02",
                         filename=osr["filename"],
+                        stage=STAGE,
                         doc_type="ОСР",
                         smeta_num=osr["full_num"],
                         position=str(item.get("num", "")),

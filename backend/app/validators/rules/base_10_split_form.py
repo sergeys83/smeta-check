@@ -29,7 +29,7 @@ def _get_lsr_region_and_period(lsr: dict) -> Tuple[str, str]:
         reg = reg.zfill(2)
 
     period = ""
-    raw_pl = str(lsr.get("cur_price_level") or lsr.get("price_level") or "").strip()
+    raw_pl = str(lsr.get("current_price_level") or lsr.get("cur_price_level") or lsr.get("price_level") or "").strip()
     m_q = re.search(r"(\d{4})\s*[-/._]?\s*Q?([1-4])", raw_pl, re.IGNORECASE)
     if m_q:
         period = f"{m_q.group(1)}-Q{m_q.group(2)}"

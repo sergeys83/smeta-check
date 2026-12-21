@@ -1100,6 +1100,13 @@ def _extract_common_header_meta(root: etree._Element) -> dict:
         _txt(root, ".//*[local-name()='Meta']/*[local-name()='File']/*[local-name()='SchemaVersion']")
         or _txt(root, ".//*[local-name()='Meta']/*[local-name()='File']/*[local-name()='Version']")
     )
+
+    industry = (
+        _txt(root, ".//*[local-name()='Estimate']/*[local-name()='IndexIndustryType']")
+        or _txt(root, ".//*[local-name()='Estimate']/*[local-name()='Industry']")
+        or _txt(root, ".//*[local-name()='IndexIndustryType']")
+    )
+
     region_code = (
         _txt(root, ".//*[local-name()='Region']/*[local-name()='RegionCode']")
         or _txt(root, ".//*[local-name()='RegionCode']")
@@ -1147,6 +1154,7 @@ def _extract_common_header_meta(root: etree._Element) -> dict:
         "center_name": center_name,
         "object_type": object_type,
         "territory_type": territory_type,
+        "industry": industry,
         "signatories": signatories,
     }
 

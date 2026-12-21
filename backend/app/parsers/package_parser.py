@@ -55,16 +55,17 @@ def _short_num(raw_num: str, filename: str) -> str:
 def _get_tag_value(parent: etree._Element | None, tag_name: str, price_kind: str = "current", allow_plain_for_base: bool = False) -> float:
     if parent is None:
         return 0.0
-    price_tag = "PriceBase" if price_kind == "base" else "PriceCurrent"
+    price_tags = ("PriceBase",) if price_kind == "base" else ("PriceCurrent", "PriceCur")
     nodes = parent.xpath(f".//*[local-name()='{tag_name}']")
     for node in nodes:
-        bim_total = node.xpath(f"./*[local-name()='Total']/*[local-name()='{price_tag}']/text()")
-        if bim_total and bim_total[0].strip():
-            return _flt(bim_total[0])
+        for p_tag in price_tags:
+            bim_total = node.xpath(f"./*[local-name()='Total']/*[local-name()='{p_tag}']/text()")
+            if bim_total and bim_total[0].strip():
+                return _flt(bim_total[0])
 
-        bim_direct = node.xpath(f"./*[local-name()='{price_tag}']/text()")
-        if bim_direct and bim_direct[0].strip():
-            return _flt(bim_direct[0])
+            bim_direct = node.xpath(f"./*[local-name()='{p_tag}']/text()")
+            if bim_direct and bim_direct[0].strip():
+                return _flt(bim_direct[0])
 
         if price_kind == "base" and not allow_plain_for_base:
             continue
@@ -76,6 +77,7 @@ def _get_tag_value(parent: etree._Element | None, tag_name: str, price_kind: str
         if node.text and node.text.strip():
             return _flt(node.text)
     return 0.0
+
 
 
 
@@ -317,14 +319,17 @@ def _extract_section_totals(sec_node: etree._Element) -> dict:
     bld_block = bld_nodes[0] if bld_nodes else block
 
     def _direct_val(parent: etree._Element, tag_name: str, kind: str) -> float:
-        p_tag = "PriceBase" if kind == "base" else "PriceCurrent"
+        p_tags = ("PriceBase",) if kind == "base" else ("PriceCurrent", "PriceCur")
         for node in parent.xpath(f"./*[local-name()='{tag_name}']"):
-            v_sub = _flt(_txt(node, f"./*[local-name()='{p_tag}']"))
-            if v_sub != 0.0:
-                return v_sub
+            for p_tag in p_tags:
+                v_sub = _flt(_txt(node, f"./*[local-name()='{p_tag}']"))
+                if v_sub != 0.0:
+                    return v_sub
             if kind == "current" and node.text and node.text.strip():
                 return _flt(node.text)
         return 0.0
+
+        
 
     def _pair_val(tag_names: tuple[str, ...], kind: str) -> float:
         alt_p_tag = "Base" if kind == "base" else "Current"

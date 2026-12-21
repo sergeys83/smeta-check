@@ -49,7 +49,7 @@ import {
 } from "@/lib/api";
 import { AuditDropzone } from "@/components/AuditDropzone";
 import { RulesSelector } from "@/components/RulesSelector";
-import { ProtocolTable } from "@/components/ProtocolTable";
+import { ProtocolBrowser } from "@/components/ProtocolBrowser";
 
 type TabKey = "files" | "project" | "protocol";
 
@@ -161,7 +161,13 @@ export default function ProjectPage() {
     setDownloading(true);
     setPageError(null);
     try {
-      await api.downloadProtocolExcel(id, result.protocol_all);
+      // Этап 0: полный протокол хранится на сервере — Excel собирается там же,
+      // без передачи всего протокола из браузера.
+      if (typeof result.run_id === "number") {
+        await api.downloadRunProtocolExcel(id, result.run_id);
+      } else {
+        await api.downloadProtocolExcel(id, result.protocol_all);
+      }
     } catch (e) {
       setPageError(e instanceof Error ? e.message : "Не удалось выгрузить Excel");
     } finally {
@@ -334,7 +340,7 @@ export default function ProjectPage() {
                   <StatCard label="Замечания" value={result.summary.remarks} icon={TriangleAlert} tone="text-amber-700" bg="bg-amber-100" />
                   <StatCard label="Уведомления" value={result.summary.notices} icon={Info} tone="text-sky-700" bg="bg-sky-100" />
                 </div>
-                <ProtocolTable issues={result.protocol_all} />
+                <ProtocolBrowser projectId={id} result={result} />
               </div>
             ) : (
               <EmptyState
@@ -1954,6 +1960,12 @@ function LsrRimView({ doc }: { doc: PackageDocument }) {
     </div>
   );
 }
+
+/* ============ Вид локального сметного расчета РИМ (выходная форма по шаблону LocalEstimateResourceIndexMethod-3_01) ============ */
+
+
+
+/** Шапка выходной формы ЛСР РИМ. */
 
 function PzSections({ doc }: { doc: PackageDocument }) {
   const pz = doc.pz;

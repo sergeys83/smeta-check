@@ -77,7 +77,7 @@ def base_03_01_open_positions_xml(package: dict, ctx: dict) -> List[AuditIssue]:
             ]
 
             has_open_marker = any(
-                re.match(r"^\d{2}\.\d+\.\d{2}\.\d{2}$", _clean_subres_code(r)) or bool(r.get("id_resource"))
+                re.match(r"^\d{2}\.\d+\.\d{2}\.\d{2}$", _clean_subres_code(r))
                 for r in unacc_res
             )
 
@@ -494,13 +494,14 @@ def base_03_11_resource_unit(package: dict, ctx: dict) -> List[AuditIssue]:
             for res in item.get("resources") or []:
                 raw_r_code = str(res.get("code") or "").strip()
                 act_unit = str(res.get("unit") or "").strip()
-                if not raw_r_code or not act_unit or raw_r_code.upper().startswith(NON_BASE_PREFIXES):
+                if not raw_r_code or not act_unit or raw_r_code == "999-9900" or raw_r_code.upper().startswith(NON_BASE_PREFIXES):
+                    continue
+                if re.match(r"^(?:1|2|3|4)-\d{3}-\d+$", _clean_subres_code(res)) or re.match(r"^\d{2}\.\d+\.\d{2}\.\d{2}$", _clean_subres_code(res)):
                     continue
                 db_res = lookup_resource_for_code(lsr, raw_r_code)
                 if not db_res or not db_res.get("unit"):
                     continue
-                if re.match(r"^(?:1|2|3|4)-\d{3}-\d+$", _clean_subres_code(res)) or re.match(r"^\d{2}\.\d+\.\d{2}\.\d{2}$", _clean_subres_code(res)):
-                    continue
+
                 exp_unit = str(db_res["unit"]).strip()
                 if norm_unit(act_unit) != norm_unit(exp_unit):
                     issues.append(

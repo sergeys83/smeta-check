@@ -2,9 +2,11 @@
 запуск пакетной проверки по уже сохранённым файлам проекта.
 """
 import asyncio
+import json
 import shutil
 import sqlite3
 import threading
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
@@ -24,6 +26,14 @@ _DB_PATH = str(settings.PROJECTS_DB_PATH)
 _WRITE_LOCK = threading.Lock()
 _ALLOWED_EXT = (".gge", ".xml", ".gsfx", ".zip")
 _PROJECT_COLUMNS = ("code", "obj_date", "price_zone", "address")
+
+# Этап 0: обрезка протокола. Полный протокол всегда хранится в файле
+# (JSONL — одна запись замечания на строку), в HTTP-ответ отдаётся только
+# превью + агрегаты. Полный протокол доступен через пагинацию и Excel.
+_PROTOCOL_PREVIEW_LIMIT = 1000      # максимум замечаний в ответе audit
+_PER_DOC_PREVIEW_LIMIT = 200        # максимум замечаний на один документ в ответе
+_TOP_RULES_IN_AGGREGATES = 20       # сколько правил в агрегатах "топ проблем"
+_FINDINGS_PAGE_MAX = 1000           # максимум записей на страницу пагинации
 
 
 def _conn() -> sqlite3.Connection:
@@ -68,6 +78,24 @@ def init_projects_db() -> None:
                 "CREATE UNIQUE INDEX IF NOT EXISTS ux_project_files "
                 "ON project_files(project_id, filename)"
             )
+            con.execute(
+                "CREATE TABLE IF NOT EXISTS audit_runs ("
+                " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                " project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,"
+                " started_at TEXT NOT NULL,"
+                " finished_at TEXT,"
+                " status TEXT NOT NULL DEFAULT 'running',"
+                " total INTEGER,"
+                " errors INTEGER,"
+                " remarks INTEGER,"
+                " notices INTEGER,"
+                " files_count INTEGER,"
+                " protocol_path TEXT)"
+            )
+            con.execute(
+                "CREATE INDEX IF NOT EXISTS ix_audit_runs_project "
+                "ON audit_runs(project_id, id)"
+            )
             con.commit()
     finally:
         con.close()
@@ -84,6 +112,21 @@ def _get_project_or_404(con: sqlite3.Connection, project_id: int) -> sqlite3.Row
     if row is None:
         raise HTTPException(status_code=404, detail=f"Проект {project_id} не найден")
     return row
+
+
+def _get_run_or_404(con: sqlite3.Connection, project_id: int, run_id: int) -> sqlite3.Row:
+    row = con.execute(
+        "SELECT * FROM audit_runs WHERE id=? AND project_id=?", (run_id, project_id)
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Проверка {run_id} не найдена в проекте {project_id}")
+    return row
+
+
+def _run_protocol_path(project_id: int, run_id: int) -> Path:
+    base = Path(settings.LOCAL_STORAGE_PATH) / "projects" / str(project_id) / "protocols"
+    base.mkdir(parents=True, exist_ok=True)
+    return base / f"audit_{run_id}.jsonl"
 
 
 class ProjectCreate(BaseModel):
@@ -303,26 +346,121 @@ def _run_documents_sync(project_id: int) -> dict:
 
 
 def _run_audit_sync(project_id: int, rules: Optional[List[str]], is_reexamination: bool) -> dict:
+    """Полная проверка пакета. Полный протокол пишется в JSONL-файл (построчно,
+    без накопления в памяти), в HTTP-ответ уходит превью (первые
+    _PROTOCOL_PREVIEW_LIMIT записей) + агрегаты. Причина: сериализация сотен
+    тысяч замечаний в JSON добавляет ~1,5 ГБ и приводит к OOM (см. отчёт
+    нагрузочного теста)."""
     raw_files = _load_project_files_sync(project_id)
-    package = parse_uploaded_package(raw_files)
-    issues = run_package_audit(
-        raw_files, package, selected_rules=rules, is_reexamination=is_reexamination
-    )
-    issues_by_file: dict[str, list] = {}
-    for issue in issues:
-        key = issue.filename or "Пакет в целом"
-        issues_by_file.setdefault(key, []).append(issue.model_dump())
-    return {
-        "documents": package["documents"],
-        "protocol_all": [i.model_dump() for i in issues],
-        "protocol_by_document": issues_by_file,
-        "summary": {
+    started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    con = _conn()
+    try:
+        with _WRITE_LOCK:
+            cur = con.execute(
+                "INSERT INTO audit_runs(project_id, started_at, status) VALUES(?, ?, 'running')",
+                (project_id, started_at),
+            )
+            con.commit()
+            run_id = int(cur.lastrowid)
+    finally:
+        con.close()
+
+    status = "error"
+    finished_at: Optional[str] = None
+    counts = {"total": 0, "errors": 0, "remarks": 0, "notices": 0}
+    protocol_path: Optional[Path] = None
+    try:
+        package = parse_uploaded_package(raw_files)
+        issues = run_package_audit(
+            raw_files, package, selected_rules=rules, is_reexamination=is_reexamination
+        )
+
+        counts = {
             "total": len(issues),
             "errors": sum(1 for i in issues if i.severity == "Ошибка"),
             "remarks": sum(1 for i in issues if i.severity == "Замечание"),
             "notices": sum(1 for i in issues if i.severity == "Уведомление"),
-        },
-    }
+        }
+
+        # 1. Полный протокол — в файл, построчно (память не удваивается).
+        protocol_path = _run_protocol_path(project_id, run_id)
+        with protocol_path.open("w", encoding="utf-8") as f:
+            for issue in issues:
+                f.write(issue.model_dump_json())
+                f.write("\n")
+
+        # 2. Агрегаты (счётчики — дёшево) и превью (ограничено).
+        by_document: dict[str, dict] = {}
+        by_rule_counter: Counter = Counter()
+        preview_all: list[dict] = []
+        preview_by_file: dict[str, list[dict]] = {}
+        for issue in issues:
+            key = issue.filename or "Пакет в целом"
+            d = by_document.setdefault(
+                key,
+                {"filename": key, "total": 0, "errors": 0, "remarks": 0, "notices": 0},
+            )
+            d["total"] += 1
+            if issue.severity == "Ошибка":
+                d["errors"] += 1
+            elif issue.severity == "Замечание":
+                d["remarks"] += 1
+            elif issue.severity == "Уведомление":
+                d["notices"] += 1
+            by_rule_counter[(issue.rule_code, issue.check_name or issue.group)] += 1
+
+            if len(preview_all) < _PROTOCOL_PREVIEW_LIMIT:
+                preview_all.append(issue.model_dump())
+            per_doc = preview_by_file.setdefault(key, [])
+            if len(per_doc) < _PER_DOC_PREVIEW_LIMIT:
+                per_doc.append(issue.model_dump())
+
+        by_rule = [
+            {"rule_code": code, "check_name": name, "total": total}
+            for (code, name), total in by_rule_counter.most_common(_TOP_RULES_IN_AGGREGATES)
+        ]
+        by_document_list = sorted(by_document.values(), key=lambda x: -x["total"])
+
+        result = {
+            "documents": package["documents"],
+            "protocol_all": preview_all,
+            "protocol_by_document": preview_by_file,
+            "summary": counts,
+            "run_id": run_id,
+            "full_count": counts["total"],
+            "returned": len(preview_all),
+            "truncated": counts["total"] > len(preview_all),
+            "aggregates": {
+                "by_document": by_document_list,
+                "by_rule": by_rule,
+            },
+        }
+        status = "done"
+        finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        return result
+    finally:
+        con = _conn()
+        try:
+            with _WRITE_LOCK:
+                con.execute(
+                    "UPDATE audit_runs SET status=?, finished_at=?, total=?, errors=?,"
+                    " remarks=?, notices=?, files_count=?, protocol_path=? WHERE id=?",
+                    (
+                        status,
+                        finished_at,
+                        counts["total"],
+                        counts["errors"],
+                        counts["remarks"],
+                        counts["notices"],
+                        len(raw_files),
+                        str(protocol_path) if protocol_path else None,
+                        run_id,
+                    ),
+                )
+                con.commit()
+        finally:
+            con.close()
 
 
 def _run_audit_excel_sync(project_id: int, rules: Optional[List[str]], is_reexamination: bool):
@@ -349,6 +487,122 @@ async def audit_project(
     is_reexamination: bool = Query(False, description="Повторная экспертиза"),
 ):
     return await asyncio.to_thread(_run_audit_sync, project_id, rules, is_reexamination)
+
+
+@router.get("/{project_id}/audit-runs", summary="История проверок проекта")
+async def list_audit_runs(project_id: int):
+    con = _conn()
+    try:
+        _get_project_or_404(con, project_id)
+        rows = con.execute(
+            "SELECT id, started_at, finished_at, status, total, errors, remarks, notices,"
+            " files_count, protocol_path FROM audit_runs WHERE project_id=?"
+            " ORDER BY id DESC LIMIT 50",
+            (project_id,),
+        ).fetchall()
+        runs = []
+        for r in rows:
+            d = dict(r)
+            d["has_protocol"] = bool(d.get("protocol_path") and Path(d["protocol_path"]).exists())
+            d.pop("protocol_path", None)
+            runs.append(d)
+        return {"runs": runs}
+    finally:
+        con.close()
+
+
+def _findings_page_sync(
+    project_id: int,
+    run_id: int,
+    offset: int,
+    limit: int,
+    severity: Optional[str],
+    rule_code: Optional[str],
+    filename: Optional[str],
+) -> dict:
+    """Постраничное чтение полного протокола из JSONL-файла. Файл читается
+    построчно (стрим), память не зависит от размера протокола."""
+    con = _conn()
+    try:
+        run = _get_run_or_404(con, project_id, run_id)
+    finally:
+        con.close()
+
+    path = Path(run["protocol_path"]) if run["protocol_path"] else None
+    if not path or not path.exists():
+        raise HTTPException(
+            status_code=404, detail="Полный протокол этой проверки не сохранён"
+        )
+
+    items: List[dict] = []
+    matched = 0
+    with path.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            it = json.loads(line)
+            if severity and it.get("severity") != severity:
+                continue
+            if rule_code and it.get("rule_code") != rule_code:
+                continue
+            if filename and (it.get("filename") or "Пакет в целом") != filename:
+                continue
+            if matched >= offset and len(items) < limit:
+                items.append(it)
+            matched += 1
+    return {"total": matched, "offset": offset, "limit": limit, "items": items}
+
+
+@router.get(
+    "/{project_id}/audit-runs/{run_id}/findings",
+    summary="Пагинация замечаний сохранённой проверки (полный протокол)",
+)
+async def audit_run_findings(
+    project_id: int,
+    run_id: int,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(200, ge=1, le=_FINDINGS_PAGE_MAX),
+    severity: Optional[str] = Query(None, description="Ошибка | Замечание | Уведомление"),
+    rule_code: Optional[str] = Query(None, description="Код правила"),
+    filename: Optional[str] = Query(None, description="Имя файла документа"),
+):
+    return await asyncio.to_thread(
+        _findings_page_sync, project_id, run_id, offset, limit, severity, rule_code, filename
+    )
+
+
+def _run_excel_from_protocol_sync(project_id: int, run_id: int):
+    con = _conn()
+    try:
+        run = _get_run_or_404(con, project_id, run_id)
+    finally:
+        con.close()
+    path = Path(run["protocol_path"]) if run["protocol_path"] else None
+    if not path or not path.exists():
+        raise HTTPException(
+            status_code=404, detail="Полный протокол этой проверки не сохранён"
+        )
+    issues: List[AuditIssue] = []
+    with path.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                issues.append(AuditIssue(**json.loads(line)))
+    return export_issues_to_excel(issues)
+
+
+@router.get(
+    "/{project_id}/audit-runs/{run_id}/protocol-excel",
+    summary="Полный Protocol_Audit.xlsx из сохранённого протокола (без повторной проверки)",
+)
+async def audit_run_protocol_excel(project_id: int, run_id: int):
+    excel_stream = await asyncio.to_thread(_run_excel_from_protocol_sync, project_id, run_id)
+    return StreamingResponse(
+        excel_stream,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="Protocol_Audit.xlsx"'},
+    )
 
 
 @router.post("/{project_id}/audit-excel", summary="Проверить проект и скачать Protocol_Audit.xlsx")

@@ -35,6 +35,7 @@ def _compare_ssrss_cost(package: dict, cost_key: str, cost_label: str, rule_code
                     issues.append(
                         AuditIssue(
                             rule_code=rule_code,
+                            stage=STAGE,
                             filename=ssr["filename"],
                             doc_type="ССРСС",
                             smeta_num=ssr.get("full_num", ""),
@@ -61,6 +62,7 @@ def _compare_ssrss_cost(package: dict, cost_key: str, cost_label: str, rule_code
                     issues.append(
                         AuditIssue(
                             rule_code=rule_code,
+                            stage=STAGE,
                             filename=ssr["filename"],
                             doc_type="ССРСС",
                             smeta_num=ssr.get("full_num", ""),

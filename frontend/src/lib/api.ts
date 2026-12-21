@@ -397,11 +397,55 @@ export interface AuditSummary {
   notices: number;
 }
 
+export interface AuditAggregateDoc {
+  filename: string;
+  total: number;
+  errors: number;
+  remarks: number;
+  notices: number;
+}
+
+export interface AuditAggregateRule {
+  rule_code: string;
+  check_name: string;
+  total: number;
+}
+
+export interface AuditAggregates {
+  by_document: AuditAggregateDoc[];
+  by_rule: AuditAggregateRule[];
+}
+
+export interface FindingsPage {
+  total: number;
+  offset: number;
+  limit: number;
+  items: AuditIssue[];
+}
+
+export interface AuditRunInfo {
+  id: number;
+  started_at: string;
+  finished_at?: string | null;
+  status: string;
+  total?: number | null;
+  errors?: number | null;
+  remarks?: number | null;
+  notices?: number | null;
+  files_count?: number | null;
+  has_protocol: boolean;
+}
+
 export interface AuditResponse {
   documents: PackageDocument[];
   protocol_all: AuditIssue[];
   protocol_by_document: Record<string, AuditIssue[]>;
   summary: AuditSummary;
+  run_id?: number;
+  full_count?: number;
+  returned?: number;
+  truncated?: boolean;
+  aggregates?: AuditAggregates;
 }
 
 // ---- Проекты ----
@@ -618,6 +662,66 @@ export const api = {
     a.click();
     a.remove();
     window.URL.revokeObjectURL(url);
+  },
+
+  /**
+   * GET /api/projects/{id}/audit-runs/{runId}/protocol-excel — скачать ПОЛНЫЙ
+   * Protocol_Audit.xlsx из протокола, сохранённого на сервере при проверке.
+   * Не требует передавать протокол из браузера — работает даже когда
+   * протокол обрезан в ответе audit (этап 0).
+   */
+  downloadRunProtocolExcel: async (id: number | string, runId: number) => {
+    const r = await fetch(`${API_BASE}/api/projects/${id}/audit-runs/${runId}/protocol-excel`);
+    if (!r.ok) {
+      const err = await r.text().catch(() => r.statusText);
+      throw new Error(err || `Ошибка запроса: ${r.status}`);
+    }
+    const blob = await r.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "Protocol_Audit.xlsx";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+  },
+
+  /**
+   * GET /api/projects/{id}/audit-runs — история проверок проекта.
+   */
+  listAuditRuns: async (id: number | string): Promise<{ runs: AuditRunInfo[] }> => {
+    const r = await fetch(`${API_BASE}/api/projects/${id}/audit-runs`);
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({ detail: r.statusText }));
+      throw new Error(err.detail || `Ошибка запроса: ${r.status}`);
+    }
+    return r.json();
+  },
+
+  /**
+   * GET /api/projects/{id}/audit-runs/{runId}/findings — страница полного
+   * протокола с фильтрами (severity / rule_code / filename).
+   */
+  fetchFindings: async (
+    id: number | string,
+    runId: number,
+    params: { offset?: number; limit?: number; severity?: string; ruleCode?: string; filename?: string },
+  ): Promise<FindingsPage> => {
+    const q = new URLSearchParams();
+    if (params.offset != null) q.set("offset", String(params.offset));
+    if (params.limit != null) q.set("limit", String(params.limit));
+    if (params.severity) q.set("severity", params.severity);
+    if (params.ruleCode) q.set("rule_code", params.ruleCode);
+    if (params.filename) q.set("filename", params.filename);
+    const r = await fetch(
+      `${API_BASE}/api/projects/${id}/audit-runs/${runId}/findings?${q.toString()}`,
+    );
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({ detail: r.statusText }));
+      throw new Error(err.detail || `Ошибка запроса: ${r.status}`);
+    }
+    return r.json();
   },
 
   // ---- Справочники ----

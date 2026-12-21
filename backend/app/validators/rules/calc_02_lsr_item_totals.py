@@ -285,11 +285,12 @@ def calc_02_04_norm_position_total_base(package: dict, ctx: dict) -> List[AuditI
     """
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
-      if str(lsr.get("method") or "").upper() == "РИМ":
-        continue
+        if str(lsr.get("method") or "").upper() == "РИМ":
+            continue
 
         fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
+
 
         for item in lsr.get("items", []):
             if not item.get("is_work", True):

@@ -1,4 +1,5 @@
 import io
+import re
 import zipfile
 from copy import copy
 from pathlib import Path
@@ -24,28 +25,41 @@ ACTIVE_XSD_SCHEMAS = {
 
 _xsd_cache: Dict[tuple, xmlschema.XMLSchema11] = {}
 
+
+def _clean_rule_title(title: str) -> str:
+    """Нормализует названия правил: убирает дублирование 'Проверка...' и упоминания ГГЭ/экспертизы."""
+    t = (title or "").strip()
+    t = re.sub(r"^Проверка\s+", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"ГГЭ", "XML-формата Минстроя", t)
+    t = re.sub(r"повторн(ая|ой|ую)\s+экспертиз[а-я]*", r"повторн проверк", t, flags=re.IGNORECASE)
+    t = re.sub(r"экспертиз[а-я]*", "проверки", t, flags=re.IGNORECASE)
+    return t[0].upper() + t[1:] if t else t
+
+
 class AuditIssue(BaseModel):
     rule_code: str = ""
     stage: str = ""           # Этап проверки (например: "Перекрестные проверки")
-    group: str = ""           # Группа проверок (например: "Проверка наличия ЛСР и ОСР (по номерам), указанных в ССРСС")
+    group: str = ""           # Группа проверок
     filename: str = ""        # Имя файла для фильтрации на фронтенде
     doc_type: str = ""        # Столбец A: Тип (ЛСР, ОСР, ССРСС, КА, ВОР)
     smeta_num: str = ""       # Столбец B: Смета
     position: str = ""        # Столбец C: Позиция
-    check_name: str = ""      # Столбец D: Проверка (обычно совпадает с названием группы)
+    check_name: str = ""      # Столбец D: Проверка
     description: str = ""     # Столбец E: Описание ошибки
     expected: str = "-"       # Столбец F: Ожидаемое значение
     actual: str = "-"         # Столбец G: Полученное значение
     severity: str = "Ошибка"  # Столбец H: Значимость (Ошибка | Замечание | Уведомление)
 
+
 RULES_CATALOG: Dict[str, dict] = {}
+
 
 def register_rule(code: str, name: str, stage: str = "Перекрестные проверки", group: str = "Общие"):
     """Декоратор регистрации правила с иерархией: Этап -> Группа -> Проверка."""
     def decorator(func: Callable) -> Callable:
         RULES_CATALOG[code] = {
             "code": code,
-            "name": name,
+            "name": _clean_rule_title(name),
             "stage": stage,
             "group": group,
             "func": func,
@@ -53,18 +67,20 @@ def register_rule(code: str, name: str, stage: str = "Перекрестные �
         return func
     return decorator
 
+
 def get_available_rules() -> List[dict]:
-    """Возвращает плоский и сгруппированный список правил для отрисовки дерева чекбоксов на фронтенде."""
+    """Возвращает плоский и сгруппированный список правил для отрисовки на фронтенде."""
     import app.validators.rules  # noqa: F401
     return [
         {
             "code": r["code"],
-            "name": r["name"],
+            "name": _clean_rule_title(r["name"]),
             "stage": r["stage"],
             "group": r["group"],
         }
         for r in RULES_CATALOG.values()
     ]
+
 
 def _get_xsd_validator(key: tuple) -> Optional[xmlschema.XMLSchema11]:
     if key in _xsd_cache:
@@ -82,6 +98,7 @@ def _get_xsd_validator(key: tuple) -> Optional[xmlschema.XMLSchema11]:
     schema = xmlschema.XMLSchema11(str(full_path))
     _xsd_cache[key] = schema
     return schema
+
 
 def _unpack_xml_files(raw_files: list[tuple[str, bytes]]) -> list[tuple[str, bytes]]:
     """Извлекает все .gge и .xml из загруженных файлов, включая архивы .zip и .gsfx."""
@@ -109,6 +126,7 @@ def _unpack_xml_files(raw_files: list[tuple[str, bytes]]) -> list[tuple[str, byt
                 unpacked.append((filename, raw))
     return unpacked
 
+
 def validate_package_xsd(raw_files: list[tuple[str, bytes]]) -> List[AuditIssue]:
     """Проверка соответствия только последним актуальным XSD-схемам Минстроя."""
     issues: List[AuditIssue] = []
@@ -126,8 +144,6 @@ def validate_package_xsd(raw_files: list[tuple[str, bytes]]) -> List[AuditIssue]
     for filename, raw in _unpack_xml_files(raw_files):
         try:
             root = etree.fromstring(raw)
-
-
         except etree.XMLSyntaxError as e:
             issues.append(AuditIssue(
                 rule_code="XSD-000",
@@ -140,10 +156,8 @@ def validate_package_xsd(raw_files: list[tuple[str, bytes]]) -> List[AuditIssue]
                 severity="Ошибка",
             ))
             continue
-        
+
         if etree.QName(root).localname == "ExplanatoryNote":
-            # ПЗ проектной документации (корень ExplanatoryNote): содержимое выводится в UI,
-            # проверки не выполняются
             continue
 
         if etree.QName(root).localname == "Document" and root.get("Generator") == "GrandSmeta":
@@ -160,14 +174,12 @@ def validate_package_xsd(raw_files: list[tuple[str, bytes]]) -> List[AuditIssue]
             ))
             continue
 
-
         meta_type = "".join(root.xpath(".//*[local-name()='Meta']/*[local-name()='File']/*[local-name()='Type']/text()")).strip()
         file_ver = "".join(root.xpath(".//*[local-name()='Meta']/*[local-name()='File']/*[local-name()='Version']/text()")).strip()
         method = ("БИМ" if root.xpath(".//*[local-name()='IndexType']") else "РИМ") if meta_type == "ЛС" else ""
         doc_type = type_map.get(meta_type, "")
 
         if doc_type == "ПЗ сметная":
-            # ПЗ проектной документации (без блока ExplanatoryNoteEstimate) в обработчик не включаем
             schema_loc = " ".join(str(v) for v in root.attrib.values())
             if not root.xpath("./*[local-name()='ExplanatoryNoteEstimate']") and "ExplanatoryNoteEstimate" not in schema_loc:
                 continue
@@ -191,7 +203,6 @@ def validate_package_xsd(raw_files: list[tuple[str, bytes]]) -> List[AuditIssue]
         rel_path, expected_ver = schema_entry
         expected_xsd_name = Path(rel_path).name
 
-        # Жесткая проверка: принимаем только актуальную версию XSD-схемы
         if file_ver != expected_ver:
             issues.append(AuditIssue(
                 rule_code="XSD-VER",
@@ -243,6 +254,7 @@ def validate_package_xsd(raw_files: list[tuple[str, bytes]]) -> List[AuditIssue]
 
     return issues
 
+
 def run_package_audit(
     raw_files: list[tuple[str, bytes]],
     package: dict,
@@ -262,7 +274,6 @@ def run_package_audit(
             RULES_CATALOG[code] for code in selected_rules if code in RULES_CATALOG
         ]
 
-
     for rule in rules_to_run:
         try:
             issues = rule["func"](package, context)
@@ -279,6 +290,7 @@ def run_package_audit(
             ))
 
     return all_issues
+
 
 def export_issues_to_excel(issues: List[AuditIssue], template_path: Path = PROTOCOL_TEMPLATE) -> io.BytesIO:
     import openpyxl

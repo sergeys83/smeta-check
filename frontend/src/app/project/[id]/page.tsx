@@ -14,7 +14,7 @@
  * повторного запуска проверок.
  */
 "use client";
-
+import { buildDocNodes, type DocNode } from "@/lib/docTree";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -602,12 +602,22 @@ function DocNodeRow({
               : "text-slate-800 hover:bg-slate-50"
           } ${readonly ? "cursor-default" : ""}`}
         >
-          <FileCode className="size-4 shrink-0 text-slate-400" />
-          <span className="font-mono text-[11px] text-slate-500">{node.doc.doc_type}</span>
-          <span className="truncate">
-            {label}
-            {node.doc.name ? ` — ${node.doc.name}` : ""}
+        <FileCode className="size-4 shrink-0 text-slate-400" />
+        <span className="font-mono text-[11px] text-slate-500">{node.doc.doc_type}</span>
+        {node.doc.changeKind === "add" && (
+          <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+            ДОБ
           </span>
+        )}
+        {node.doc.changeKind === "exclude" && (
+          <span className="shrink-0 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800">
+            ИСКЛ
+          </span>
+        )}
+        <span className="truncate">
+          {label}
+          {node.doc.name ? ` — ${node.doc.name}` : ""}
+        </span>
         </button>
       </div>
       {hasChildren && open && (
@@ -672,74 +682,6 @@ function AuditSettingsSection({
       )}
     </details>
   );
-}
-
-/* ============ Дерево документов ============ */
-
-interface DocTreeDoc extends PackageDocument {
-  _idx: number;
-}
-interface DocNode {
-  doc: DocTreeDoc;
-  children: DocNode[];
-}
-
-/**
- * Плоский список узлов дерева в порядке:
- *   ПЗ проектная → СССРС → ОСР (с подчинёнными ЛСР в children) →
- *   Конъюнктурный анализ → Ведомости объёмов работ → ЛСР без ОСР →
- *   ПЗ сметная (последним документом).
- *
- * Групповых подписей нет — ОСР с дочерними ЛСР разворачивается по стрелочке.
- * ЛСР привязываются к ОСР по префиксу номера (первые два сегмента).
- */
-function buildDocNodes(documents: PackageDocument[]): DocNode[] {
-  const docs: DocTreeDoc[] = documents.map((d, i) => ({ ...d, _idx: i }));
-  const byType = (t: string) => docs.filter((d) => d.doc_type === t);
-  const leaf = (d: DocTreeDoc): DocNode => ({ doc: d, children: [] });
-
-  const lsrDocs = byType("ЛСР");
-  const osrDocs = byType("ОСР").sort(byNumber);
-  const ssrssDocs = byType("ССРСС").sort(byNumber);
-  const kaDocs = byType("КА").sort(byNumber);
-  const vorDocs = byType("ВОР").sort(byNumber);
-  const pzProjectDocs = byType("ПЗ проектная").sort(byNumber);
-  const pzEstimateDocs = byType("ПЗ сметная").sort(byNumber);
-
-  const osrNumbers = osrDocs.map((o) => numPrefix(o.short_num || o.full_num || "", 2));
-  const orphanLsr = lsrDocs
-    .filter((l) => !osrNumbers.some((n) => n && (l.short_num || l.full_num || "").startsWith(n)))
-    .sort(byNumber);
-
-  const nodes: DocNode[] = [];
-  for (const d of pzProjectDocs) nodes.push(leaf(d));
-  for (const d of ssrssDocs) nodes.push(leaf(d));
-  for (const o of osrDocs) {
-    const prefix = numPrefix(o.short_num || o.full_num || "", 2);
-    const children = lsrDocs
-      .filter((l) => prefix && (l.short_num || l.full_num || "").startsWith(prefix))
-      .sort(byNumber)
-      .map(leaf);
-    nodes.push({ doc: o, children });
-  }
-  for (const d of kaDocs) nodes.push(leaf(d));
-  for (const d of vorDocs) nodes.push(leaf(d));
-  for (const d of orphanLsr) nodes.push(leaf(d));
-  for (const d of pzEstimateDocs) nodes.push(leaf(d));
-  return nodes;
-}
-
-function byNumber(a: PackageDocument, b: PackageDocument): number {
-  return (a.short_num || a.full_num || a.filename).localeCompare(
-    b.short_num || b.full_num || b.filename,
-    "ru",
-    { numeric: true },
-  );
-}
-
-/** Возвращает первые N сегментов номера, разделённых «-»: «01-01-01-01», 2 → «01-01». */
-function numPrefix(num: string, segments: number): string {
-  return num.split("-").slice(0, segments).join("-");
 }
 
 /* ============ Универсальные подкомпоненты ============ */

@@ -2111,42 +2111,171 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
             "items": items,
         }
 
-    # 3. КОНЪЮНКТУРНЫЙ АНАЛИЗ (КАЦ / КА)
-    # 3. КОНЪЮНКТУРНЫЙ АНАЛИЗ (КАЦ / КА)
+    # 3. КОНЪЮНКТУРНЫЙ АНАЛИЗ (КАЦ / КА) — редакция MarketAnalysis-4_02
     if doc_type == "КА":
+        # Уровень цен: PriceLevel (Year/Month/Day/Quarter/Note) либо legacy PriceDate.
+        pl_node = _find_first(root, "./*[local-name()='PriceLevel']")
+        ka_price_level: dict | None = None
         ka_price_date = (
             _txt(root, ".//*[local-name()='PriceDate']")
             or _txt(root, ".//*[local-name()='PriceLevelCur']/*[local-name()='Date']")
             or _txt(root, "./*[local-name()='Date']")
         )
-        items = []
-        kac_items = (
-            root.xpath("./*[local-name()='Items']/*[local-name()='Item' or local-name()='ItemFSBC']")
-            or root.xpath(".//*[local-name()='Sections']/*[local-name()='Section' or local-name()='SectionFSBC']/*[local-name()='Items']/*[local-name()='Item' or local-name()='ItemFSBC']")
-        )
+        if pl_node is not None:
+            ka_price_level = {
+                "year": _txt(pl_node, "./*[local-name()='Year']"),
+                "month": _txt(pl_node, "./*[local-name()='Month']"),
+                "day": _txt(pl_node, "./*[local-name()='Day']"),
+                "quarter": _txt(pl_node, "./*[local-name()='Quarter']"),
+                "note": _txt(pl_node, "./*[local-name()='Note']"),
+            }
+            y = ka_price_level.get("year") or ""
+            q = ka_price_level.get("quarter") or ""
+            if y and q and not ka_price_date:
+                ka_price_date = f"{y} год, {q} квартал"
 
-        for item in kac_items:
+        # Нормативно-методическая база (Legal/Metodology — редакция 4.02).
+        met_node = _find_first(root, ".//*[local-name()='Legal']/*[local-name()='Metodology']")
+        ka_legal: dict | None = None
+        if met_node is not None:
+            ka_legal = {
+                "name": _txt(met_node, "./*[local-name()='Name']"),
+                "type": _txt(met_node, "./*[local-name()='Type']"),
+                "num": _txt(met_node, "./*[local-name()='Num']"),
+                "orders": _txt(met_node, "./*[local-name()='Orders']"),
+                "date": _extract_tdate(_find_first(met_node, "./*[local-name()='Date']")),
+            }
+
+        # Регион объекта: State/RegionCode/RegionName/SubRegion (подрайон, ценовая зона).
+        ka_region: dict | None = None
+        reg_node_ka = _find_first(root, "./*[local-name()='Region']")
+        if reg_node_ka is not None:
+            ka_region = {
+                "state": _txt(reg_node_ka, "./*[local-name()='State']"),
+                "region_code": _txt(reg_node_ka, "./*[local-name()='RegionCode']"),
+                "region_name": _txt(reg_node_ka, "./*[local-name()='RegionName']"),
+                "sub_region_code": _txt(
+                    reg_node_ka, "./*[local-name()='SubRegion']/*[local-name()='SubRegionCode']"
+                ),
+                "sub_region_name": _txt(
+                    reg_node_ka, "./*[local-name()='SubRegion']/*[local-name()='SubRegionName']"
+                ),
+            }
+
+        # Позиции: либо Sections/Section/Items/Item, либо плоский Items/Item.
+        kac_nodes: list = []
+        kac_sections: list[dict] = []
+        sec_nodes = root.xpath(
+            "./*[local-name()='Sections']/*[local-name()='Section' or local-name()='SectionFSBC']"
+        )
+        if sec_nodes:
+            for sec in sec_nodes:
+                sec_num = _txt(sec, "./*[local-name()='Code']")
+                sec_name = _txt(sec, "./*[local-name()='Name']")
+                sec_items = sec.xpath(
+                    "./*[local-name()='Items']/*[local-name()='Item' or local-name()='ItemFSBC']"
+                )
+                kac_sections.append({
+                    "num": sec_num,
+                    "name": sec_name,
+                    "items_count": len(sec_items),
+                })
+                for node in sec_items:
+                    kac_nodes.append((node, sec_num, sec_name))
+        else:
+            flat = (
+                root.xpath("./*[local-name()='Items']/*[local-name()='Item' or local-name()='ItemFSBC']")
+                or root.xpath(
+                    ".//*[local-name()='Sections']/*[local-name()='Section' or local-name()='SectionFSBC']"
+                    "/*[local-name()='Items']/*[local-name()='Item' or local-name()='ItemFSBC']"
+                )
+            )
+            kac_nodes = [(n, "", "") for n in flat]
+
+        items = []
+        for item, sec_num, sec_name in kac_nodes:
             is_fsbc = etree.QName(item).localname == "ItemFSBC"
             offers = []
-            for off in item.xpath("./*[local-name()='Offer']"):
+            for off in item.xpath("./*[local-name()='Offer' or local-name()='OfferFSBC']"):
                 link_files = [
                     (n.text or "").strip()
                     for n in off.xpath(".//*[local-name()='OfferLinkFile']/*[local-name()='FileName']")
                     if (n.text or "").strip()
                 ]
+                link_details = [
+                    {
+                        "file": (lf.findtext("{*}FileName") or "").strip(),
+                        "page": (lf.findtext("{*}Page") or "").strip(),
+                    }
+                    for lf in off.xpath("./*[local-name()='OfferLinkFile']")
+                    if (lf.findtext("{*}FileName") or "").strip()
+                ]
                 is_win_str = _txt(off, "./*[local-name()='Winner']").lower()
+
+                # Дата КП: точная дата либо год+квартал (предложения из ФГИС ЦС при РИМ).
+                off_year = _txt(off, "./*[local-name()='OfferDate']/*[local-name()='Year']")
+                off_quarter = _txt(off, "./*[local-name()='OfferDate']/*[local-name()='Quarter']")
+                off_date = _extract_tdate(_find_first(off, "./*[local-name()='OfferDate']"))
+
+                # Затраты на перевозку и ЗСР: процент и/или сумма.
+                def _cost_pair(head: str) -> dict:
+                    node = _find_first(off, f"./*[local-name()='{head}']")
+                    if node is None:
+                        return {}
+                    return {
+                        "percent": _flt(_txt(node, "./*[local-name()='Percent']")),
+                        "price": _flt(_txt(node, "./*[local-name()='Price']")),
+                    }
+
+                # Регион поставщика (внутри предложения).
+                comp_region = ""
+                comp_reg_node = _find_first(off, "./*[local-name()='Region']")
+                if comp_reg_node is not None:
+                    parts = [
+                        _txt(comp_reg_node, "./*[local-name()='RegionName']"),
+                        _txt(comp_reg_node, "./*[local-name()='RegionCode']"),
+                    ]
+                    comp_region = ", ".join(p for p in parts if p)
+
+                # Дополнительные затраты по п. 88/117/119 Методики.
+                expenses = []
+                for ex in off.xpath("./*[local-name()='Expenses']/*[local-name()='Expense']"):
+                    expenses.append({
+                        "num": _txt(ex, "./*[local-name()='ExpenseNum']"),
+                        "type": _txt(ex, "./*[local-name()='ExpenseType']"),
+                        "price": _flt(_txt(ex, "./*[local-name()='ExpensePrice']")),
+                        "percent": _flt(_txt(ex, "./*[local-name()='ExpensePercent']")),
+                    })
+
                 offers.append({
                     "offer_num": _txt(off, "./*[local-name()='OfferNum']"),
                     "offer_code": _txt(off, "./*[local-name()='OfferCode']"),
                     "offer_name": _txt(off, "./*[local-name()='OfferName']"),
                     "offer_unit": _txt(off, "./*[local-name()='OfferUnit']"),
-                    "offer_date": _txt(off, "./*[local-name()='OfferDate']/*[local-name()='Date']"),
+                    "offer_date": off_date,
+                    "offer_date_quarter": (
+                        f"{off_year} год, {off_quarter} квартал" if off_year and off_quarter else ""
+                    ),
                     "company_name": _txt(off, "./*[local-name()='OfferCompany']/*[local-name()='CompanyName']"),
                     "inn": _txt(off, "./*[local-name()='OfferCompany']/*[local-name()='INN']"),
+                    "kpp": _txt(off, "./*[local-name()='OfferCompany']/*[local-name()='KPP']"),
+                    "status": _txt(off, "./*[local-name()='OfferCompany']/*[local-name()='Status']"),
+                    "store_place": _txt(off, "./*[local-name()='OfferCompany']/*[local-name()='StorePlace']"),
+                    "company_region": comp_region,
                     "offer_with_vat": _flt(_txt(off, "./*[local-name()='OfferPrice']/*[local-name()='OfferWithVAT']")),
+                    "percent_vat": _flt(_txt(off, "./*[local-name()='OfferPrice']/*[local-name()='PercentVAT']")),
                     "offer_without_vat": _flt(_txt(off, "./*[local-name()='OfferPrice']/*[local-name()='OfferWithoutVAT']")),
+                    "offer_unit_without_vat": _flt(_txt(off, "./*[local-name()='OfferPrice']/*[local-name()='OfferUnitWithoutVAT']")),
                     "estimate_without_vat": _flt(_txt(off, "./*[local-name()='OfferPrice']/*[local-name()='EstimateWithoutVAT']")),
+                    "deflation_coefficient": _flt(_txt(off, "./*[local-name()='OfferPrice']/*[local-name()='DeflationCoefficient']")),
+                    "offer_unit_formula": _txt(off, "./*[local-name()='OfferPrice']/*[local-name()='OfferUnitFormula']"),
+                    "delivery_terms_code": _txt(off, "./*[local-name()='OfferPrice']/*[local-name()='DeliveryTermsCode']"),
+                    "transportation": _cost_pair("Transportation"),
+                    "storage": _cost_pair("Storage"),
+                    "expenses": expenses,
+                    "expenses_total": _flt(_txt(off, "./*[local-name()='ExpensesTotal']")),
                     "link_files": link_files,
+                    "link_details": link_details,
                     "is_winner": True if is_fsbc else (is_win_str == "true"),
                 })
 
@@ -2162,6 +2291,8 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
                 "unit": _txt(item, "./*[local-name()='Unit']"),
                 "res_type": _txt(item, "./*[local-name()='Type']"),
                 "is_fsbc": is_fsbc,
+                "section_num": sec_num,
+                "section_name": sec_name,
                 "offers_count": len(offers),
                 "offers": offers,
                 "winner_offer": winner_offer,
@@ -2174,6 +2305,11 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
             "short_num": "",
             "full_num": Path(filename).stem,
             "price_date": ka_price_date,
+            "ka_price_level": ka_price_level,
+            "ka_legal": ka_legal,
+            "ka_region": ka_region,
+            "kac_sections": kac_sections,
+            "export_datetime": _txt(root, "./*[local-name()='ExportDateTime']"),
             "name": object_name,
             "construction_name": construction_name,
             "object_name": object_name,

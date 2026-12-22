@@ -63,6 +63,62 @@ export interface DocItem {
   res_type?: string;
   offers_count?: number;
   has_client_letter?: boolean;
+  /** КАЦ: раздел, к которому относится позиция */
+  section_num?: string;
+  section_name?: string;
+  is_fsbc?: boolean;
+  /** КАЦ: коммерческие предложения позиции */
+  offers?: KacOffer[];
+  winner_offer?: KacOffer | null;
+}
+
+/* ===== КАЦ: выходная форма по шаблону MarketAnalysis-4_02 ===== */
+
+/** Коммерческое предложение позиции КАЦ. */
+export interface KacOffer {
+  offer_num?: string;
+  offer_code?: string;
+  offer_name?: string;
+  offer_unit?: string;
+  offer_date?: string;
+  offer_date_quarter?: string;
+  company_name?: string;
+  inn?: string;
+  kpp?: string;
+  status?: string;
+  store_place?: string;
+  company_region?: string;
+  offer_with_vat?: number;
+  percent_vat?: number;
+  offer_without_vat?: number;
+  offer_unit_without_vat?: number;
+  estimate_without_vat?: number;
+  deflation_coefficient?: number;
+  offer_unit_formula?: string;
+  delivery_terms_code?: string;
+  transportation?: { percent?: number; price?: number };
+  storage?: { percent?: number; price?: number };
+  expenses?: { num?: string; type?: string; price?: number; percent?: number }[];
+  expenses_total?: number;
+  link_files?: string[];
+  link_details?: { file: string; page: string }[];
+  is_winner?: boolean;
+}
+
+/** Регион объекта строительства из КАЦ. */
+export interface KacRegion {
+  state?: string;
+  region_code?: string;
+  region_name?: string;
+  sub_region_code?: string;
+  sub_region_name?: string;
+}
+
+/** Раздел КАЦ. */
+export interface KacSection {
+  num?: string;
+  name?: string;
+  items_count?: number;
 }
 
 export interface PackageDocument {
@@ -84,6 +140,14 @@ export interface PackageDocument {
   rim?: RimData | null;
   sections?: RimSection[];
   project_documents?: PzProjectDocument[];
+  /** КАЦ (MarketAnalysis-4_02): уровень цен, нормативная база, регион, разделы */
+  price_date?: string;
+  ka_price_level?: { year?: string; month?: string; day?: string; quarter?: string; note?: string } | null;
+  ka_legal?: { name?: string; type?: string; num?: string; orders?: string; date?: string } | null;
+  ka_region?: KacRegion | null;
+  kac_sections?: KacSection[];
+  export_datetime?: string;
+  signatories?: { role?: string; fio?: string; position?: string; department?: string }[];
 }
 
 /* ===== ЛСР РИМ: выходная форма по шаблону LocalEstimateResourceIndexMethod-3_01 ===== */

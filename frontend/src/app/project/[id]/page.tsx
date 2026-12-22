@@ -50,6 +50,7 @@ import {
 import { AuditDropzone } from "@/components/AuditDropzone";
 import { RulesSelector } from "@/components/RulesSelector";
 import { ProtocolBrowser } from "@/components/ProtocolBrowser";
+import { KacView } from "@/components/KacView";
 
 type TabKey = "files" | "project" | "protocol";
 
@@ -777,6 +778,8 @@ function DocumentView({ doc }: { doc: PackageDocument }) {
 
       {doc.pzp && <PzpSections doc={doc} />}
 
+      {doc.doc_type === "КА" && <KacView doc={doc} />}
+
       {doc.ssr && <SsrssView doc={doc} />}
 
       {!doc.ssr && doc.rim && <LsrRimView doc={doc} />}
@@ -792,7 +795,7 @@ function DocumentView({ doc }: { doc: PackageDocument }) {
         </div>
       )}
 
-      {!doc.ssr && !doc.rim && items.length > 0 ? (
+      {!doc.ssr && !doc.rim && doc.doc_type !== "КА" && items.length > 0 ? (
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-sm">
             <thead>
@@ -832,7 +835,8 @@ function DocumentView({ doc }: { doc: PackageDocument }) {
       ) : (
         !doc.ssr &&
         !doc.rim &&
-        doc.doc_type !== "ПЗ проектная" && (
+        doc.doc_type !== "ПЗ проектная" &&
+        doc.doc_type !== "КА" && (
           <p className="text-sm italic text-slate-500">Позиции в документе не распознаны.</p>
         )
       )}

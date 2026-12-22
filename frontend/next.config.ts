@@ -6,7 +6,8 @@ const config: NextConfig = {
     ignoreBuildErrors: true,
   },
   experimental: {
-    proxyClientMaxBodySize: "100mb",
+	proxyClientMaxBodySize: "1024mb",
+    proxyTimeout: 600_000,
   },
   async rewrites() {
     return [

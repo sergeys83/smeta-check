@@ -88,12 +88,14 @@ export default function ProjectPage() {
   const hasStoredFiles = storedFiles.length > 0;
 
   const documentsQuery = useQuery({
-    queryKey: ["project-documents", id, storedFiles.length],
-    queryFn: () => api.getProjectDocuments(id),
-    enabled: hasStoredFiles,
+  queryKey: ["project-documents", id, storedFiles.length],
+  queryFn: () => api.getProjectDocuments(id),
+  enabled: hasStoredFiles,
+  gcTime: 60_000,
+  staleTime: 60_000,
   });
-  const documents: PackageDocument[] = documentsQuery.data?.documents ?? [];
 
+  const documents: PackageDocument[] = documentsQuery.data?.documents ?? [];
   useEffect(() => {
     let alive = true;
     setLoadingRules(true);
@@ -102,7 +104,13 @@ export default function ProjectPage() {
       .then((data) => {
         if (!alive) return;
         setRules(data.rules);
-        setSelectedRules(data.rules.map((r) => r.code));
+        const disabledByDefault = new Set([
+          "KAC-01", "KAC-02", "KAC-03", "KAC-06",
+          "KAC-07", "KAC-08", "KAC-09", "KAC-10",
+        ]);
+        setSelectedRules(
+          data.rules.map((r) => r.code).filter((c) => !disabledByDefault.has(c))
+        );
       })
       .catch((e: Error) => alive && setPageError(`Не удалось загрузить список правил: ${e.message}`))
       .finally(() => alive && setLoadingRules(false));
@@ -110,6 +118,7 @@ export default function ProjectPage() {
       alive = false;
     };
   }, []);
+
 
   const uploadMutation = useMutation({
     mutationFn: () => api.uploadFiles(id, pendingFiles),
@@ -280,14 +289,25 @@ export default function ProjectPage() {
           )}
 
           {tab === "project" && (
-            <ProjectSidebar
-              project={project}
-              documentsQuery={documentsQuery}
-              hasStoredFiles={hasStoredFiles}
-              selectedDocKey={selectedDocKey}
-              onSelect={setSelectedDocKey}
-            />
+            <>
+              <ProjectSidebar
+                project={project}
+                documentsQuery={documentsQuery}
+                hasStoredFiles={hasStoredFiles}
+                selectedDocKey={selectedDocKey}
+                onSelect={setSelectedDocKey}
+              />
+              <AuditSettingsSection
+                loadingRules={loadingRules}
+                rules={rules}
+                selectedRules={selectedRules}
+                setSelectedRules={setSelectedRules}
+                isReexamine={isReexamine}
+                setIsReexamine={setIsReexamine}
+              />
+            </>
           )}
+
 
           {tab === "protocol" && (
             <>

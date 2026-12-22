@@ -2,96 +2,107 @@ import type { PackageDocument } from "@/lib/api";
 
 export type ChangeKind = "add" | "exclude" | "regular";
 
-export interface DocTreeDoc extends PackageDocument {
+export type DocTreeDoc = PackageDocument & {
   _idx: number;
-  changeKind: ChangeKind;
-}
+  key: string;
+  changeKind?: ChangeKind;
+};
 
 export interface DocNode {
   doc: DocTreeDoc;
   children: DocNode[];
 }
 
-export function detectChangeKind(doc: PackageDocument): ChangeKind {
-  const raw = `${doc.short_num || ""} ${doc.full_num || ""} ${doc.name || ""} ${doc.filename || ""}`.toLowerCase();
-  if (/(?:^|[\s(._-])искл(?:[\s)._-]|$)/i.test(raw) || raw.includes("исключ")) {
-    return "exclude";
-  }
-  if (/(?:^|[\s(._-])(?:доб|доп)(?:[\s)._-]|$)/i.test(raw) || raw.includes("добавл")) {
-    return "add";
-  }
+export function detectChangeKind(doc: Partial<PackageDocument>): ChangeKind {
+  const raw = `${doc.filename ?? ""} ${doc.full_num ?? ""} ${doc.name ?? ""}`.toLowerCase();
+  if (/(?:^|[\s(._-])искл(?:[\s)._-]|$)|исключ/.test(raw)) return "exclude";
+  if (/(?:^|[\s(._-])(?:доб|доп)(?:[\s)._-]|$)|добавл/.test(raw)) return "add";
   return "regular";
 }
 
-export function extractBasePrefix(num: string, segments = 2): string {
-  const cleaned = num
-    .replace(/\(.*?\)/g, "")
-    .replace(/^(?:ОСР|ЛСР|ССРСС|ОС|ЛС|ССР)[-\s_]*/i, "")
-    .trim();
-  const parts = cleaned.split("-").filter(Boolean);
-  return parts.slice(0, segments).join("-");
+function numPrefix(doc: DocTreeDoc): string {
+  const raw = (doc.short_num || doc.full_num || "").trim();
+  const m = raw.match(/\d{2}(?:-\d{2})+/);
+  return m ? m[0] : raw;
 }
 
-function byNumberAndKind(a: DocTreeDoc, b: DocTreeDoc): number {
-  const numCmp = (a.short_num || a.full_num || a.filename).localeCompare(
-    b.short_num || b.full_num || b.filename,
-    "ru",
-    { numeric: true }
-  );
-  if (numCmp !== 0) return numCmp;
-  const order: Record<ChangeKind, number> = { regular: 0, add: 1, exclude: 2 };
-  return order[a.changeKind] - order[b.changeKind];
+function byNumber(a: DocTreeDoc, b: DocTreeDoc): number {
+  const pa = numPrefix(a);
+  const pb = numPrefix(b);
+  const cmp = pa.localeCompare(pb, "ru", { numeric: true });
+  if (cmp !== 0) return cmp;
+  return (a.filename || "").localeCompare(b.filename || "", "ru", { numeric: true });
 }
 
-export function buildDocNodes(documents: PackageDocument[]): DocNode[] {
-  const docs: DocTreeDoc[] = documents.map((d, i) => ({
+export function buildDocNodes(rawDocs: PackageDocument[]): DocNode[] {
+  const docs: DocTreeDoc[] = rawDocs.map((d, _idx) => ({
     ...d,
-    _idx: i,
+    _idx,
+    key: `${d.filename}::${_idx}`,
     changeKind: detectChangeKind(d),
   }));
 
-  const byType = (t: string) => docs.filter((d) => d.doc_type === t);
-  const leaf = (d: DocTreeDoc): DocNode => ({ doc: d, children: [] });
+  const ssrss = docs.filter((d) => d.doc_type === "ССРСС").sort(byNumber);
+  const osrList = docs.filter((d) => d.doc_type === "ОСР").sort(byNumber);
+  const lsrList = docs.filter((d) => d.doc_type === "ЛСР").sort(byNumber);
+  const pz = docs.filter((d) => d.doc_type === "ПЗ сметная").sort(byNumber);
+  const ka = docs.filter((d) => d.doc_type === "КА").sort(byNumber);
+  const vor = docs.filter((d) => d.doc_type === "ВОР").sort(byNumber);
+  const other = docs
+    .filter(
+      (d) =>
+        d.doc_type !== "ССРСС" &&
+        d.doc_type !== "ОСР" &&
+        d.doc_type !== "ЛСР" &&
+        d.doc_type !== "ПЗ сметная" &&
+        d.doc_type !== "КА" &&
+        d.doc_type !== "ВОР"
+    )
+    .sort(byNumber);
 
-  const lsrDocs = byType("ЛСР");
-  const osrDocs = byType("ОСР").sort(byNumberAndKind);
-  const ssrssDocs = byType("ССРСС").sort(byNumberAndKind);
-  const kaDocs = byType("КА").sort(byNumberAndKind);
-  const vorDocs = byType("ВОР").sort(byNumberAndKind);
-  const pzProjectDocs = byType("ПЗ проектная").sort(byNumberAndKind);
-  const pzEstimateDocs = byType("ПЗ сметная").sort(byNumberAndKind);
-
-  const attachedLsrIndices = new Set<number>();
-
-  const nodes: DocNode[] = [];
-  for (const d of pzProjectDocs) nodes.push(leaf(d));
-  for (const d of ssrssDocs) nodes.push(leaf(d));
-
-  for (const o of osrDocs) {
-    const osrPrefix = extractBasePrefix(o.short_num || o.full_num || o.filename, 2);
-    const children = lsrDocs
-      .filter((l) => {
-        if (attachedLsrIndices.has(l._idx)) return false;
-        const lsrPrefix = extractBasePrefix(l.short_num || l.full_num || l.filename, 2);
-        if (!osrPrefix || lsrPrefix !== osrPrefix) return false;
-        return l.changeKind === o.changeKind;
-      })
-      .sort(byNumberAndKind);
-
-    for (const c of children) {
-      attachedLsrIndices.add(c._idx);
+  const attachedLsr = new Set<string>();
+  const osrNodes: DocNode[] = osrList.map((osr) => {
+    const osrPref = numPrefix(osr);
+    const osrKind = osr.changeKind ?? "regular";
+    const children: DocNode[] = [];
+    for (const lsr of lsrList) {
+      if (attachedLsr.has(lsr.key)) continue;
+      const lsrPref = numPrefix(lsr);
+      const lsrKind = lsr.changeKind ?? "regular";
+      if (!osrPref || !(lsrPref === osrPref || lsrPref.startsWith(osrPref + "-"))) {
+        continue;
+      }
+      if (osrKind !== "regular" || lsrKind !== "regular") {
+        if (osrKind !== lsrKind) continue;
+      }
+      attachedLsr.add(lsr.key);
+      children.push({ doc: lsr, children: [] });
     }
-    nodes.push({ doc: o, children: children.map(leaf) });
+    return { doc: osr, children };
+  });
+
+  const standaloneLsrNodes: DocNode[] = lsrList
+    .filter((l) => !attachedLsr.has(l.key))
+    .map((l) => ({ doc: l, children: [] }));
+
+  const flat = (list: DocTreeDoc[]): DocNode[] =>
+    list.map((doc) => ({ doc, children: [] }));
+
+  const children: DocNode[] = [
+    ...osrNodes,
+    ...standaloneLsrNodes,
+    ...flat(pz),
+    ...flat(ka),
+    ...flat(vor),
+    ...flat(other),
+  ];
+
+  if (ssrss.length === 0) {
+    return children;
   }
 
-  const orphanLsr = lsrDocs
-    .filter((l) => !attachedLsrIndices.has(l._idx))
-    .sort(byNumberAndKind);
-
-  for (const d of kaDocs) nodes.push(leaf(d));
-  for (const d of vorDocs) nodes.push(leaf(d));
-  for (const d of orphanLsr) nodes.push(leaf(d));
-  for (const d of pzEstimateDocs) nodes.push(leaf(d));
-
-  return nodes;
+  return [
+    { doc: ssrss[0], children },
+    ...ssrss.slice(1).map((doc) => ({ doc, children: [] })),
+  ];
 }

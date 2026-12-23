@@ -11,6 +11,7 @@ from app.validators.rules.snb_helpers import (
     detect_base_year,
     lookup_norm_for_item,
     lookup_resource_for_code,
+    is_pnr_item,
 )
 
 STAGE = "Сверка с Базой"
@@ -41,10 +42,22 @@ def _qty_differs(actual: float, expected: float) -> bool:
     return abs(actual - expected) > tol
 
 
-def _clean_subres_code(res: dict) -> str:
+def _clean_subres_code(res: dict, is_pnr: bool = False) -> str:
     raw = str(res.get("raw_code") or res.get("code") or "").strip()
     _, clean = split_prefix_and_code(raw)
-    return normalize_resource_code(clean)
+    return normalize_resource_code(clean, is_pnr=is_pnr)
+
+
+def _is_db_norm_open(db_res_list: List[dict]) -> bool:
+    for r in db_res_list:
+        if int(r.get("is_abstract") or 0) == 1:
+            return True
+        rc = str(r.get("res_code") or "").strip()
+        if rc and rc not in AGGREGATE_LABOR_CODES:
+            q = r.get("quantity")
+            if q is None or str(q).strip().upper() == "П" or flt(q) == 0.0:
+                return True
+    return False
 
 
 @register_rule(
@@ -72,15 +85,24 @@ def base_03_01_open_positions_xml(package: dict, ctx: dict) -> List[AuditIssue]:
                 r for r in resources
                 if r.get("is_unaccounted") and not r.get("is_refined_override")
             ]
-            has_open_marker = any(
-                re.match(r"^\d{2}\.\d+\.\d{2}\.\d{2}$", _clean_subres_code(r))
-                for r in unacc_res
+            has_linked_overrides = any(bool(r.get("is_refined_override")) for r in resources)
+
+            pnr_flag = is_pnr_item(item)
+            valid_unacc_res = [
+                r for r in unacc_res
+                if _clean_subres_code(r, is_pnr=pnr_flag) not in ("999-9899", "999-9900")
+            ]
+
+            has_open_marker = bool(valid_unacc_res) or any(
+                re.match(r"^\d{2}\.\d+(?:\.\d+){1,3}(?:-\d+)?$", _clean_subres_code(r, is_pnr=pnr_flag))
+                for r in valid_unacc_res
             )
 
             db_norm = lookup_norm_for_item(lsr, item)
             if db_norm is not None:
-                db_is_open = any(int(r.get("is_abstract") or 0) == 1 for r in (db_norm.get("resources") or []))
+                db_is_open = _is_db_norm_open(db_norm.get("resources") or [])
                 if db_is_open != has_open_marker:
+                    is_legit_project_open = (not db_is_open) and has_open_marker and has_linked_overrides
                     issues.append(
                         AuditIssue(
                             rule_code="BASE-03-01",
@@ -97,7 +119,7 @@ def base_03_01_open_positions_xml(package: dict, ctx: dict) -> List[AuditIssue]:
                             ),
                             expected="Открытая" if db_is_open else "Закрытая",
                             actual="Открытая" if has_open_marker else "Закрытая",
-                            severity="Ошибка",
+                            severity="Уведомление" if is_legit_project_open else "Ошибка",
                         )
                     )
     return issues
@@ -116,8 +138,16 @@ def base_03_02_extra_resources_in_closed_norm(package: dict, ctx: dict) -> List[
         if not db_res_list:
             continue
 
-        db_is_open = any(int(r.get("is_abstract") or 0) == 1 for r in db_res_list)
-        if db_is_open:
+        sub_resources = item.get("resources") or []
+        if not sub_resources:
+            continue
+
+        db_is_open = _is_db_norm_open(db_res_list)
+        xml_is_open = any(
+            bool(r.get("is_unaccounted")) or bool(r.get("is_refined_override"))
+            for r in sub_resources
+        )
+        if db_is_open or xml_is_open:
             continue
 
         db_codes = {
@@ -126,18 +156,18 @@ def base_03_02_extra_resources_in_closed_norm(package: dict, ctx: dict) -> List[
             if str(r.get("res_code") or "").strip()
         }
 
-        sub_resources = item.get("resources") or []
-        if not sub_resources:
-            continue
-
         excluded_from_db: List[str] = []
         extra_codes: List[str] = []
 
+        pnr_flag = is_pnr_item(item)
         for res in sub_resources:
+            if res.get("is_unaccounted") or res.get("is_refined_override"):
+                continue
+
             raw_r = str(res.get("raw_code") or res.get("code") or "").strip()
             if not raw_r or raw_r.startswith(("999-9899", "999-9900")) or raw_r.upper().startswith(NON_BASE_PREFIXES):
                 continue
-            canon_r = _clean_subres_code(res).upper()
+            canon_r = _clean_subres_code(res, is_pnr=pnr_flag).upper()
             if not canon_r:
                 continue
 
@@ -200,6 +230,7 @@ def base_03_02_extra_resources_in_closed_norm(package: dict, ctx: dict) -> List[
                 )
             )
     return issues
+
 
 
 def _check_unit_metric(
@@ -336,6 +367,7 @@ def base_03_07_zt_unit_qty(package: dict, ctx: dict) -> List[AuditIssue]:
         unit_label="чел.-ч",
         is_qty=True,
     )
+
 @register_rule(
     code="BASE-03-08",
     name="Проверка исключения ресурса из состава норматива",
@@ -358,9 +390,13 @@ def base_03_08_resource_exclusion(package: dict, ctx: dict) -> List[AuditIssue]:
         pos = str(item.get("num", ""))
         code = str(item.get("code") or "").strip()
 
+        pnr_flag = is_pnr_item(item)
         for res in item.get("resources") or []:
+            if res.get("is_unaccounted") or res.get("is_refined_override"):
+                continue
+
             raw_r = str(res.get("raw_code") or res.get("code") or "").strip()
-            r_code = _clean_subres_code(res).upper()
+            r_code = _clean_subres_code(res, is_pnr=pnr_flag).upper()
             if not r_code or r_code == "999-9900" or raw_r.upper().startswith(NON_BASE_PREFIXES):
                 continue
 
@@ -435,10 +471,11 @@ def base_03_10_resource_consumption(package: dict, ctx: dict) -> List[AuditIssue
         pos = str(item.get("num", ""))
         code = str(item.get("code") or "").strip()
 
+        pnr_flag = is_pnr_item(item)
         for res in item.get("resources") or []:
             if res.get("is_unaccounted") or res.get("is_refined_override"):
                 continue
-            r_code = _clean_subres_code(res)
+            r_code = _clean_subres_code(res, is_pnr=pnr_flag)
             db_res = db_res_map.get(r_code)
             if not db_res or db_res.get("quantity") in (None, ""):
                 continue

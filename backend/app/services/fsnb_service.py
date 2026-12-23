@@ -11,6 +11,7 @@ DB_PATH = settings.DICTIONARIES_PATH / "fsnb2022.db"
 FSNB_2020_DIR = settings.DICTIONARIES_PATH / "FSNB-2020"
 DB_2020_PATH = settings.DICTIONARIES_PATH / "fsnb2020.db"
 
+
 def _connect_fsnb(db_path: Path, readonly: bool = True) -> sqlite3.Connection:
     if readonly and db_path.exists():
         conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True, timeout=30.0)
@@ -53,7 +54,6 @@ def _labor_name_by_type(type_value: str, fallback_name: str) -> str:
     t = (type_value or "").strip()
     if not t:
         return ""
-    # Если Type содержит несколько квалификаторов через точку, берём основной
     key = t.split(".")[0] if "." in t and t.split(".")[0] in _LABOR_BY_TYPE else t
     return _LABOR_BY_TYPE.get(key, "")
 
@@ -90,7 +90,7 @@ def _format_chapter_path(section_stack: list[tuple[str, str, str]]) -> str:
 def init_fsnb2020_db() -> None:
     """Создает отдельную SQLite-базу fsnb2020.db для хранения ФСНБ-2020 (ФЕР, ГЭСН-2020, ФССЦ, ФСЭМ)."""
     DB_2020_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(DB_2020_PATH) as conn:
+    with sqlite3.connect(DB_2020_PATH, timeout=30.0) as conn:
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA synchronous=NORMAL;")
         conn.executescript("""
@@ -148,7 +148,7 @@ def init_fsnb2020_db() -> None:
 def init_fsnb_db() -> None:
     """Создает SQLite-базу и таблицы для хранения ФСНБ-2022 (ГЭСН, ресурсная часть, НР/СП и ФСБЦ)."""
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(DB_PATH) as conn:
+    with sqlite3.connect(DB_PATH, timeout=30.0) as conn:
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA synchronous=NORMAL;")
 
@@ -203,7 +203,6 @@ def init_fsnb_db() -> None:
             );
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_norm_res_work ON fsnb_norm_resources(work_code, supplement);")
-        # Миграция: добавляем res_type, если таблица была создана старой версией схемы
         _ensure_column(conn, "fsnb_norm_resources", "res_type", "TEXT DEFAULT ''")
 
         conn.execute("""
@@ -247,7 +246,7 @@ def index_supplement(supplement: str, force: bool = False) -> dict[str, int]:
         raise FileNotFoundError(f"Папка дополнения не найдена: {supp_dir}")
 
     result: dict[str, int] = {}
-    with sqlite3.connect(DB_PATH) as conn:
+    with sqlite3.connect(DB_PATH, timeout=30.0) as conn:
         if force:
             conn.execute("DELETE FROM fsnb_sources WHERE supplement = ?", (supplement,))
 
@@ -281,6 +280,7 @@ def index_supplement(supplement: str, force: bool = False) -> dict[str, int]:
             )
             result[fname] = count
 
+    clear_fsnb_cache()
     return result
 
 
@@ -288,7 +288,7 @@ def _parse_fsbc_xml(
     conn: sqlite3.Connection, xml_file: Path, source_id: int, supplement: str
 ) -> tuple[int, str]:
     """Парсит ФСБЦ_Мат&Оборуд.xml и ФСБЦ_Маш.xml (<ResourceCatalog>)."""
-    batch: list[tuple[Any, ...]] = []
+    batch: list[tuple[Any, ...]] = list()
     count = 0
     current_category = ""
     act_num = ""
@@ -382,16 +382,14 @@ def _parse_gesn_xml(
     conn: sqlite3.Connection, xml_file: Path, source_id: int, supplement: str, fallback_prefix: str
 ) -> tuple[int, str, str]:
     """Парсит ГЭСН*.xml (<base>) с учетом NameGroup, ресурсов и обоснований НР/СП."""
-    norms_batch: list[tuple[Any, ...]] = []
-    res_batch: list[tuple[Any, ...]] = []
+    norms_batch: list[tuple[Any, ...]] = list()
+    res_batch: list[tuple[Any, ...]] = list()
 
     count = 0
     code_prefix = fallback_prefix
     decree_name = ""
     current_begin_name = ""
-    # Стек вложенных Section (Type, Code, Name) для построения chapter_path:
-    # Сборник → Отдел → Раздел → Таблица
-    section_stack: list[tuple[str, str, str]] = []
+    section_stack: list[tuple[str, str, str]] = list()
 
     context = etree.iterparse(str(xml_file), events=("start", "end"))
     for event, elem in context:
@@ -434,7 +432,6 @@ def _parse_gesn_xml(
                 nr_code = (reason_node.get("Nr") or "").strip()
                 sp_code = (reason_node.get("Sp") or "").strip()
 
-            # Путь по содержанию: «Сборник: 01 — Название | Отдел: 1 — Название | ...»
             chapter_path = _format_chapter_path(section_stack)
 
             if work_code and full_name:
@@ -454,16 +451,22 @@ def _parse_gesn_xml(
             if res_container is not None:
                 for r_elem in res_container:
                     r_tag = etree.QName(r_elem).localname
-                    if r_tag in ("Resource", "AbstractResource"):
+                    if r_tag in ("Resource", "AbstractResource", "ServiceResource"):
                         r_code = (r_elem.get("Code") or "").strip()
                         r_type = (r_elem.get("Type") or "").strip()
                         r_name = (r_elem.get("EndName") or r_elem.get("Name") or "").strip()
                         r_unit = (r_elem.get("MeasureUnit") or "").strip()
                         r_qty = (r_elem.get("Quantity") or "").strip()
-                        is_abs = 1 if r_tag == "AbstractResource" else 0
+
+                        is_proj_qty = r_qty.upper() == "П" or (
+                            r_code not in ("1", "1.1", "2", "2.1")
+                            and r_qty != ""
+                            and _flt(r_qty) == 0.0
+                        )
+                        is_abs = 1 if (r_tag == "AbstractResource" or is_proj_qty) else 0
+
                         if not r_code and not r_type and not r_name:
                             continue
-                        # Подставляем стандартное наименование, если имя не задано явно
                         r_name = _resolve_resource_name(r_code, r_type, r_name)
                         res_batch.append((
                             source_id,
@@ -531,14 +534,10 @@ def index_all_supplements(force: bool = False) -> dict[str, dict[str, int]]:
 
 
 def list_chapters(supplement: str, code_prefix: str = "") -> list[dict[str, Any]]:
-    """Возвращает уникальные пути по содержанию (chapter_path) для заданного дополнения.
-    Каждая запись содержит сам chapter_path, первое значение для пути-родителя и количество норм.
-    Сортировка — по chapter_path.
-    """
+    """Возвращает уникальные пути по содержанию (chapter_path) для заданного дополнения."""
     if not DB_PATH.exists():
-        return []
-    with sqlite3.connect(DB_PATH) as conn:
-        conn.row_factory = sqlite3.Row
+        return list()
+    with _connect_fsnb(DB_PATH, readonly=True) as conn:
         if code_prefix:
             rows = conn.execute(
                 """
@@ -567,9 +566,8 @@ def list_chapters(supplement: str, code_prefix: str = "") -> list[dict[str, Any]
 def list_prefixes(supplement: str) -> list[dict[str, Any]]:
     """Возвращает список префиксов (ГЭСН, ГЭСНм, ...) с количеством норм в заданном дополнении."""
     if not DB_PATH.exists():
-        return []
-    with sqlite3.connect(DB_PATH) as conn:
-        conn.row_factory = sqlite3.Row
+        return list()
+    with _connect_fsnb(DB_PATH, readonly=True) as conn:
         rows = conn.execute(
             """
             SELECT code_prefix, COUNT(*) AS norms_count
@@ -592,14 +590,9 @@ def list_norms_by_chapter(
     search: str = "",
     chapter_prefix: str = "",
 ) -> dict[str, Any]:
-    """Пагинированный список норм в заданном разделе (chapter_path) или в поддереве
-    (chapter_prefix — фильтр LIKE 'prefix%'). Если chapter_path задан — точное совпадение.
-    Если chapter_prefix задан — все нормы, путь которых начинается с этого префикса
-    (используется при клике на «Сборник 01», чтобы показать все нормы сборника).
-    Поиск search — по коду и наименованию.
-    """
+    """Пагинированный список норм в заданном разделе (chapter_path) или в поддереве."""
     if not DB_PATH.exists():
-        return {"items": [], "total": 0, "page": page, "page_size": page_size}
+        return {"items": list(), "total": 0, "page": page, "page_size": page_size}
     page = max(1, int(page))
     page_size = max(1, min(int(page_size), 500))
     offset = (page - 1) * page_size
@@ -619,8 +612,7 @@ def list_norms_by_chapter(
         like = f"%{search}%"
         params.extend([like, like])
     where = " AND ".join(conditions)
-    with sqlite3.connect(DB_PATH) as conn:
-        conn.row_factory = sqlite3.Row
+    with _connect_fsnb(DB_PATH, readonly=True) as conn:
         total = conn.execute(f"SELECT COUNT(*) FROM fsnb_norms WHERE {where}", params).fetchone()[0]
         rows = conn.execute(
             f"""
@@ -652,9 +644,7 @@ def list_norms_by_chapter(
 
 
 def save_uploaded_fsnb_xml(supplement: str, filename: str, data: bytes) -> Path:
-    """Сохраняет загруженный пользователем XML в папку дополнения ФСНБ-2022.
-    Возвращает путь к сохранённому файлу.
-    """
+    """Сохраняет загруженный пользователем XML в папку дополнения ФСНБ-2022."""
     supp_str = str(supplement).strip()
     if not supp_str:
         raise ValueError("Не указан номер дополнения")
@@ -667,8 +657,10 @@ def save_uploaded_fsnb_xml(supplement: str, filename: str, data: bytes) -> Path:
     target.write_bytes(data)
     return target
 
+
 def _norm_prefix_key(p: str | None) -> str:
     return (p or "").strip().upper()
+
 
 @lru_cache(maxsize=16384)
 def find_norm(
@@ -784,17 +776,15 @@ def find_resource(
         return dict(row) if row else None
 
 
-
-    
 def _parse_fer_or_gesn_2020_xml(xml_path: Path, fname: str, conn: sqlite3.Connection) -> tuple[int, str]:
     """Потоковый парсер ГЭСН/ФЕР/ФССЦпг из базы ФСНБ-2020 с сохранением базисных цен."""
     decree = ""
     prefix = ""
     begin_name = ""
-    norms_batch = []
-    res_batch = []
+    norms_batch: list[tuple[Any, ...]] = list()
+    res_batch: list[tuple[Any, ...]] = list()
     total_norms = 0
-    section_stack: list[tuple[str, str, str]] = []
+    section_stack: list[tuple[str, str, str]] = list()
 
     for event, elem in etree.iterparse(str(xml_path), events=("start", "end")):
         tag = etree.QName(elem).localname
@@ -826,7 +816,6 @@ def _parse_fer_or_gesn_2020_xml(xml_path: Path, fname: str, conn: sqlite3.Connec
             full_name = f"{begin_name} {end_name}".strip() if begin_name else end_name
             unit = (elem.get("MeasureUnit") or "").strip()
 
-            # НР и СП (обычный ReasonItem или Overhead/Profit в ФССЦпг)
             nr_code, sp_code = "", ""
             reason = elem.find(".//NrSp/ReasonItem")
             if reason is not None:
@@ -840,7 +829,6 @@ def _parse_fer_or_gesn_2020_xml(xml_path: Path, fname: str, conn: sqlite3.Connec
                 if prof is not None:
                     sp_code = f"{prof.get('Percent', '')}%".strip("%")
 
-            # Базисные цены в уровне 01.01.2000
             price_node = elem.find(".//Prices/Price")
             cost_v = float(price_node.get("Cost") or 0) if price_node is not None else 0.0
             sal_v = float(price_node.get("Salary") or 0) if price_node is not None else 0.0
@@ -855,19 +843,24 @@ def _parse_fer_or_gesn_2020_xml(xml_path: Path, fname: str, conn: sqlite3.Connec
             )
             total_norms += 1
 
-            # Вложенные ресурсы нормы
-            for res in elem.xpath("./Resources/Resource | ./Resources/AbstractResource"):
-                is_abs = 1 if etree.QName(res).localname == "AbstractResource" else 0
+            for res in elem.xpath("./Resources/Resource | ./Resources/AbstractResource | ./Resources/ServiceResource"):
+                r_tag = etree.QName(res).localname
                 r_code = (res.get("Code") or "").strip()
                 r_type = (res.get("Type") or "").strip()
                 r_name = (res.get("EndName") or res.get("Name") or "").strip()
                 r_name = _resolve_resource_name(r_code, r_type, r_name)
                 r_unit = (res.get("MeasureUnit") or "").strip()
+                raw_qty = (res.get("Quantity") or "").strip()
                 try:
-                    r_qty = float(str(res.get("Quantity") or 0).replace(",", "."))
+                    r_qty = float(raw_qty.replace(",", ".")) if raw_qty else 0.0
                 except ValueError:
                     r_qty = 0.0
-                # Пропускаем только полностью пустые элементы
+
+                is_proj_qty = raw_qty.upper() == "П" or (
+                    r_code not in ("1", "1.1", "2", "2.1") and r_qty == 0.0
+                )
+                is_abs = 1 if (r_tag == "AbstractResource" or is_proj_qty) else 0
+
                 if not r_code and not r_type and not r_name:
                     continue
                 res_batch.append((code, prefix, r_code, r_name, r_type, r_unit, r_qty, is_abs))
@@ -921,9 +914,9 @@ def index_fsnb2020(force: bool = False) -> dict:
         raise FileNotFoundError(f"Папка {FSNB_2020_DIR} не найдена")
 
     init_fsnb2020_db()
-    stats = {"indexed_files": [], "skipped_files": [], "total_records": 0}
+    stats = {"indexed_files": list(), "skipped_files": list(), "total_records": 0}
 
-    with sqlite3.connect(DB_2020_PATH) as conn:
+    with sqlite3.connect(DB_2020_PATH, timeout=30.0) as conn:
         if force:
             conn.executescript("DELETE FROM fsnb_sources; DELETE FROM fsnb_norms; DELETE FROM fsnb_norm_resources; DELETE FROM fsbc_prices;")
 
@@ -935,7 +928,7 @@ def index_fsnb2020(force: bool = False) -> dict:
                 continue
 
             if fname.startswith(("ФССЦ", "ФСЭМ")) and not fname.startswith("ФССЦпг"):
-                count, decree =  _parse_fssc_2020_xml(xml_path, fname, conn)
+                count, decree = _parse_fssc_2020_xml(xml_path, fname, conn)
             else:
                 count, decree = _parse_fer_or_gesn_2020_xml(xml_path, fname, conn)
 
@@ -947,13 +940,15 @@ def index_fsnb2020(force: bool = False) -> dict:
             stats["indexed_files"].append({"file": fname, "records": count})
             stats["total_records"] += count
 
+    clear_fsnb_cache()
     return stats
+
 
 def _parse_fssc_2020_xml(xml_path: Path, fname: str, conn: sqlite3.Connection) -> tuple[int, str]:
     """Потоковый парсер ФССЦ и ФСЭМ из базы ФСНБ-2020."""
     act_num, act_date = "", ""
-    prefix = Path(fname).stem  # ФССЦ или ФСЭМ
-    batch = []
+    prefix = Path(fname).stem
+    batch: list[tuple[Any, ...]] = list()
     total = 0
 
     for event, elem in etree.iterparse(str(xml_path), events=("end",)):
@@ -981,6 +976,7 @@ def _parse_fssc_2020_xml(xml_path: Path, fname: str, conn: sqlite3.Connection) -
                     batch,
                 )
                 batch.clear()
+
             elem.clear()
             while elem.getprevious() is not None:
                 del elem.getparent()[0]

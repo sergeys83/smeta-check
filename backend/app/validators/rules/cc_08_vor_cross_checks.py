@@ -36,29 +36,39 @@ def _parse_unit(unit: Optional[str]) -> Tuple[float, str]:
     return 1.0, s
 
 
-def _build_vor_index(package: dict) -> Tuple[Dict[str, dict], Dict[Tuple[str, str], dict]]:
+def _build_vor_index(
+    package: dict,
+) -> Tuple[Dict[str, dict], Dict[Tuple[str, str], dict], Dict[Tuple[str, str], str]]:
     """
-    Строит два индекса по загруженным файлам ВОР:
+    Строит три индекса по загруженным файлам ВОР:
     1. vor_by_file: нормализованное имя файла (без расширения) -> словарь документа ВОР.
-    2. items_by_file_pos: (norm_filename, pos_num) -> словарь позиции ВОР.
+    2. items_by_file_pos: (norm_filename, pos_num) -> словарь позиции ВОР (включая ресурсы со сквозным номером).
+    3. sub_to_parent_pos: (norm_filename, sub_pos_num) -> номер родительской работы ВОР.
     """
     vor_by_file: Dict[str, dict] = {}
     items_by_file_pos: Dict[Tuple[str, str], dict] = {}
+    sub_to_parent_pos: Dict[Tuple[str, str], str] = {}
 
     for vor in package.get("ВОР", []):
         fn_key = _norm_filename(vor.get("filename"))
         if fn_key:
             vor_by_file[fn_key] = vor
 
+        current_work_num = ""
         for v_item in vor.get("items", []):
-            if v_item.get("is_sub_resource"):
-                continue
+            is_sub = bool(v_item.get("is_sub_resource"))
             p_num = _norm_pos(v_item.get("num"))
-            if fn_key and p_num:
-                items_by_file_pos[(fn_key, p_num)] = v_item
+            if not is_sub:
+                current_work_num = p_num
+                if fn_key and p_num:
+                    items_by_file_pos[(fn_key, p_num)] = v_item
+            else:
+                if fn_key and p_num:
+                    items_by_file_pos.setdefault((fn_key, p_num), v_item)
+                    if current_work_num:
+                        sub_to_parent_pos[(fn_key, p_num)] = current_work_num
 
-
-    return vor_by_file, items_by_file_pos
+    return vor_by_file, items_by_file_pos, sub_to_parent_pos
 
 
 # ==============================================================================
@@ -72,14 +82,13 @@ def _build_vor_index(package: dict) -> Tuple[Dict[str, dict], Dict[Tuple[str, st
 )
 def cc_08_01_vor_units_comparable(package: dict, ctx: dict) -> List[AuditIssue]:
     issues: List[AuditIssue] = []
-    vor_by_file, items_by_file_pos = _build_vor_index(package)
+    vor_by_file, items_by_file_pos, _ = _build_vor_index(package)
     if not vor_by_file:
         return issues
 
     for lsr in package.get("ЛСР", []):
         lsr_fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or lsr_fn
-        lsr_unit_mult, lsr_unit_base = 1.0, ""
 
         for item in lsr.get("items", []):
             links = item.get("vor_links") or []
@@ -87,7 +96,7 @@ def cc_08_01_vor_units_comparable(package: dict, ctx: dict) -> List[AuditIssue]:
                 continue
 
             lsr_unit_raw = str(item.get("unit") or "").strip()
-            lsr_unit_mult, lsr_unit_base = _parse_unit(lsr_unit_raw)
+            _, lsr_unit_base = _parse_unit(lsr_unit_raw)
 
             for lnk in links:
                 f_key = _norm_filename(lnk.get("file"))
@@ -133,7 +142,7 @@ def cc_08_01_vor_units_comparable(package: dict, ctx: dict) -> List[AuditIssue]:
 )
 def cc_08_02_vor_file_exists(package: dict, ctx: dict) -> List[AuditIssue]:
     issues: List[AuditIssue] = []
-    vor_by_file, _ = _build_vor_index(package)
+    vor_by_file, _, _ = _build_vor_index(package)
 
     for lsr in package.get("ЛСР", []):
         lsr_fn = lsr.get("filename", "")
@@ -181,7 +190,7 @@ def cc_08_02_vor_file_exists(package: dict, ctx: dict) -> List[AuditIssue]:
 )
 def cc_08_03_vor_position_exists(package: dict, ctx: dict) -> List[AuditIssue]:
     issues: List[AuditIssue] = []
-    vor_by_file, items_by_file_pos = _build_vor_index(package)
+    vor_by_file, items_by_file_pos, _ = _build_vor_index(package)
     if not vor_by_file:
         return issues
 
@@ -231,20 +240,19 @@ def cc_08_06_vor_quantities_match(package: dict, ctx: dict) -> List[AuditIssue]:
     """
     Сверяет объемы работ между ЛСР и ВОР с учетом:
     - коэффициентов кратности единиц измерения (например, '100 м' в ЛСР против 'м' в ВОР);
-    - ситуации, когда одна позиция ВОР закрывается несколькими расценками ЛСР
-      (как в вашем реальном файле: позиция 10 ВОР 23.05 т привязана к поз. 10 и 11 ЛСР по 23.05 т).
+    - ситуации, когда одна позиция ВОР закрывается несколькими расценками ЛСР.
     """
-    issues: List[AuditIssue] = []
-    vor_by_file, items_by_file_pos = _build_vor_index(package)
+    issues: List[AuditIssue] = list()
+    vor_by_file, items_by_file_pos, _ = _build_vor_index(package)
     if not vor_by_file:
         return issues
 
-    for lsr in package.get("ЛСР", []):
+    for lsr in package.get("ЛСР", list()):
         lsr_fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or lsr_fn
 
-        for item in lsr.get("items", []):
-            links = item.get("vor_links") or []
+        for item in lsr.get("items", list()):
+            links = item.get("vor_links") or list()
             if not links:
                 continue
 
@@ -252,7 +260,6 @@ def cc_08_06_vor_quantities_match(package: dict, ctx: dict) -> List[AuditIssue]:
             lsr_mult, lsr_base = _parse_unit(item.get("unit"))
             lsr_norm_qty = lsr_qty * lsr_mult
 
-            # Суммируем объемы привязанных позиций ВОР (если к одной позиции ЛСР привязано несколько строк ВОР)
             vor_total_norm_qty = 0.0
             comparable = True
             matched_any = False
@@ -276,7 +283,6 @@ def cc_08_06_vor_quantities_match(package: dict, ctx: dict) -> List[AuditIssue]:
             if not comparable or not matched_any:
                 continue
 
-            # Допуск 0.005 для учета округления
             if abs(abs(lsr_norm_qty) - abs(vor_total_norm_qty)) > 0.02:
                 vor_in_lsr_units = round(vor_total_norm_qty / lsr_mult, 5)
                 issues.append(
@@ -311,12 +317,6 @@ def cc_08_06_vor_quantities_match(package: dict, ctx: dict) -> List[AuditIssue]:
     stage=STAGE,
     group=GROUP,
 )
-@register_rule(
-    code="CC-08-07",
-    name="Проверка соответствия позиции ЛСР с работой ВОР",
-    stage=STAGE,
-    group=GROUP,
-)
 def cc_08_07_lsr_item_matches_vor_work(package: dict, ctx: dict) -> List[AuditIssue]:
     """
     Обратная проверка полноты переноса ВОР в смету:
@@ -332,6 +332,8 @@ def cc_08_07_lsr_item_matches_vor_work(package: dict, ctx: dict) -> List[AuditIs
     if not vor_list or not lsr_list:
         return issues
 
+    _, _, sub_to_parent_pos = _build_vor_index(package)
+
     used_vor_positions = set()
     used_vor_files = set()
     for lsr in lsr_list:
@@ -343,6 +345,9 @@ def cc_08_07_lsr_item_matches_vor_work(package: dict, ctx: dict) -> List[AuditIs
                     used_vor_files.add(f_key)
                 if f_key and p_num:
                     used_vor_positions.add((f_key, p_num))
+                    parent_num = sub_to_parent_pos.get((f_key, p_num))
+                    if parent_num:
+                        used_vor_positions.add((f_key, parent_num))
 
     for vor in vor_list:
         vor_fn = vor.get("filename", "")

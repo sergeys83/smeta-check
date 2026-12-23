@@ -7,8 +7,8 @@ from app.validators.rules.snb_helpers import (
     extract_addon_from_lsr,
     lookup_norm_strict_edition,
     normalize_resource_code,
+    is_pnr_item,
 )
-
 STAGE = "Сверка с Базой"
 GROUP = "Проверка наличия кода норматива в ФСНБ"
 
@@ -103,13 +103,14 @@ def base_02_02_resource_code_in_norm(package: dict, ctx: dict) -> List[AuditIssu
             if not db_required_codes:
                 continue
 
+            pnr_flag = is_pnr_item(item)
             xml_canon_codes: set[str] = set()
             for res in sub_resources:
                 raw_r = str(res.get("raw_code") or res.get("code") or "").strip()
                 if not raw_r or raw_r == "999-9900" or raw_r.upper().startswith(NON_BASE_PREFIXES):
                     continue
                 _, clean_r = split_prefix_and_code(raw_r)
-                canon_r = normalize_resource_code(clean_r).upper()
+                canon_r = normalize_resource_code(clean_r, is_pnr=pnr_flag).upper()
                 if canon_r:
                     xml_canon_codes.add(canon_r)
 

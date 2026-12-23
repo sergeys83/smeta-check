@@ -76,6 +76,17 @@ def normalize_resource_code(raw_code: str, is_pnr: bool = False) -> str:
 
 normalize_norm_resource_code = normalize_resource_code
 
+def is_pnr_item(item: dict) -> bool:
+    raw_code = str(item.get("code") or "").strip().upper()
+    pref = str(item.get("prefix") or "").strip().upper()
+    wt = str(item.get("work_type") or "").strip().lower()
+    return (
+        pref.startswith(("ГЭСНП", "ФЕРП"))
+        or raw_code.startswith(("ГЭСНП", "ФЕРП"))
+        or "пусконалад" in wt
+        or "пнр" in wt
+    )
+
 
 def flt(val) -> float:
     if val is None or val == "":

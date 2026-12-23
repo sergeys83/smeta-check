@@ -311,7 +311,6 @@ def base_09_02_vor_justification_file_id(package: dict, ctx: dict) -> List[Audit
 
     return issues
 
-
 @register_rule(
     code="BASE-09-03",
     name="Проверка нумерации позиций ВОР",
@@ -330,6 +329,7 @@ def base_09_03_vor_items_numbering(package: dict, ctx: dict) -> List[AuditIssue]
             continue
 
         expected_work_num = 1
+        expected_global_num = 1
         seen_work_nums: Set[str] = set()
 
         for row_idx, item in enumerate(items, start=1):
@@ -355,9 +355,12 @@ def base_09_03_vor_items_numbering(package: dict, ctx: dict) -> List[AuditIssue]
                 )
                 if not is_sub:
                     expected_work_num += 1
+                expected_global_num += 1
                 continue
 
             if is_sub:
+                if raw_num.isdigit() and int(raw_num) == expected_global_num:
+                    expected_global_num += 1
                 continue
 
             if raw_num in seen_work_nums:
@@ -381,7 +384,7 @@ def base_09_03_vor_items_numbering(package: dict, ctx: dict) -> List[AuditIssue]
 
             if raw_num.isdigit():
                 num_int = int(raw_num)
-                if num_int != expected_work_num:
+                if num_int not in (expected_work_num, expected_global_num):
                     issues.append(
                         AuditIssue(
                             rule_code="BASE-09-03",
@@ -402,7 +405,11 @@ def base_09_03_vor_items_numbering(package: dict, ctx: dict) -> List[AuditIssue]
                         )
                     )
                 expected_work_num = num_int + 1
+                expected_global_num = num_int + 1
             else:
                 expected_work_num += 1
+                expected_global_num += 1
 
     return issues
+
+

@@ -11,6 +11,14 @@ DB_PATH = settings.DICTIONARIES_PATH / "fsnb2022.db"
 FSNB_2020_DIR = settings.DICTIONARIES_PATH / "FSNB-2020"
 DB_2020_PATH = settings.DICTIONARIES_PATH / "fsnb2020.db"
 
+def _connect_fsnb(db_path: Path, readonly: bool = True) -> sqlite3.Connection:
+    if readonly and db_path.exists():
+        conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True, timeout=30.0)
+    else:
+        conn = sqlite3.connect(db_path, timeout=30.0)
+    conn.row_factory = sqlite3.Row
+    return conn
+
 
 def clear_fsnb_cache() -> None:
     """Сбрасывает кэш поиска расценок и ресурсов после переиндексации базы."""
@@ -662,7 +670,6 @@ def save_uploaded_fsnb_xml(supplement: str, filename: str, data: bytes) -> Path:
 def _norm_prefix_key(p: str | None) -> str:
     return (p or "").strip().upper()
 
-
 @lru_cache(maxsize=16384)
 def find_norm(
     code: str,
@@ -682,8 +689,7 @@ def find_norm(
     if use_2020:
         if not DB_2020_PATH.exists():
             return None
-        with sqlite3.connect(f"file:{DB_2020_PATH.as_posix()}?mode=ro", uri=True) as conn:
-            conn.row_factory = sqlite3.Row
+        with _connect_fsnb(DB_2020_PATH, readonly=True) as conn:
             rows = conn.execute(
                 "SELECT *, prefix AS code_prefix, '2020' AS base_year FROM fsnb_norms WHERE code = ?",
                 (clean_code,),
@@ -709,8 +715,7 @@ def find_norm(
 
     if not DB_PATH.exists():
         return None
-    with sqlite3.connect(f"file:{DB_PATH.as_posix()}?mode=ro", uri=True) as conn:
-        conn.row_factory = sqlite3.Row
+    with _connect_fsnb(DB_PATH, readonly=True) as conn:
         rows = conn.execute(
             "SELECT *, '2022' AS base_year FROM fsnb_norms WHERE code = ? ORDER BY CAST(supplement AS REAL) DESC, supplement DESC",
             (clean_code,),
@@ -756,8 +761,7 @@ def find_resource(
     if str(base_year) == "2020":
         if not DB_2020_PATH.exists():
             return None
-        with sqlite3.connect(f"file:{DB_2020_PATH.as_posix()}?mode=ro", uri=True) as conn:
-            conn.row_factory = sqlite3.Row
+        with _connect_fsnb(DB_2020_PATH, readonly=True) as conn:
             row = conn.execute(
                 "SELECT *, cost AS price_base, '2020' AS base_year FROM fsbc_prices WHERE code = ? LIMIT 1",
                 (clean_code,),
@@ -766,8 +770,7 @@ def find_resource(
 
     if not DB_PATH.exists():
         return None
-    with sqlite3.connect(f"file:{DB_PATH.as_posix()}?mode=ro", uri=True) as conn:
-        conn.row_factory = sqlite3.Row
+    with _connect_fsnb(DB_PATH, readonly=True) as conn:
         if supp_raw:
             row = conn.execute(
                 "SELECT *, '2022' AS base_year FROM fsbc_prices WHERE code = ? AND supplement = ? LIMIT 1",
@@ -779,6 +782,8 @@ def find_resource(
                 (clean_code,),
             ).fetchone()
         return dict(row) if row else None
+
+
 
     
 def _parse_fer_or_gesn_2020_xml(xml_path: Path, fname: str, conn: sqlite3.Connection) -> tuple[int, str]:

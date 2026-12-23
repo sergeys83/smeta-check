@@ -145,6 +145,37 @@ def _extract_tdate(node: etree._Element | None) -> str:
         return node.text.strip()
     return ""
 
+def _extract_price_indices(price_block: etree._Element | None) -> dict[str, float]:
+    """Извлекает индексы к ЭМ, МР и Оборудованию из <EstimatePrice> или <SectionPrice> для БИМ."""
+    if price_block is None:
+        return {"mach_index": 0.0, "mat_index": 0.0, "equip_index": 0.0}
+
+    def _find_idx(xp_list: tuple[str, ...]) -> float:
+        for xp in xp_list:
+            v = _flt(_txt(price_block, xp))
+            if v > 0:
+                return v
+        return 0.0
+
+    mach_idx = _find_idx((
+        ".//*[local-name()='Machines']/*[local-name()='PriceIndex']/*[local-name()='Final']",
+        ".//*[local-name()='Machines']/*[local-name()='PriceIndex']/*[local-name()='Value']",
+        ".//*[local-name()='MachinesTotal']/*[local-name()='PriceIndex']/*[local-name()='Final']",
+    ))
+    mat_idx = _find_idx((
+        ".//*[local-name()='Materials']/*[local-name()='Price']/*[local-name()='PriceIndex']/*[local-name()='Final']",
+        ".//*[local-name()='Materials']/*[local-name()='Price']/*[local-name()='PriceIndex']/*[local-name()='Value']",
+    ))
+    equip_idx = _find_idx((
+        ".//*[local-name()='Equipment']/*[local-name()='Price']/*[local-name()='PriceIndex']/*[local-name()='Final']",
+        ".//*[local-name()='Equipment']/*[local-name()='Price']/*[local-name()='PriceIndex']/*[local-name()='Value']",
+    ))
+    return {
+        "mach_index": mach_idx,
+        "mat_index": mat_idx,
+        "equip_index": equip_idx,
+    }
+
 
 def _extract_lsr_costs(root: etree._Element) -> dict:
     """Извлекает итоги ЛСР (БИМ и РИМ 3.01) в базисном и текущем уровнях цен."""
@@ -307,6 +338,7 @@ def _extract_lsr_costs(root: etree._Element) -> dict:
         "fot_rub": round(fot_cur, 2),
         "zt_total": round(zt_total, 4),
         "ztm_total": round(ztm_total, 4),
+        **_extract_price_indices(price_block),
     }
 
 def _extract_section_totals(sec_node: etree._Element) -> dict:
@@ -389,6 +421,7 @@ def _extract_section_totals(sec_node: etree._Element) -> dict:
         "tc_equip_cur": _pair_val(("EquipmentTC", "TCEquipment"), "current"),
         "mach_index": mach_idx,
         "mat_index": mat_idx,
+        **_extract_price_indices(price_block),
     }
 
 

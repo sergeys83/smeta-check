@@ -7,6 +7,8 @@ from app.validators.engine import run_package_audit, export_issues_to_excel, get
 
 router = APIRouter()
 
+_AUDIT_SEMAPHORE = asyncio.Semaphore(2)
+
 MULTIPART_FILES_SCHEMA = {
     "requestBody": {
         "required": True,
@@ -72,7 +74,6 @@ def _audit_json_sync(
 async def list_audit_rules():
     return {"rules": get_available_rules()}
 
-
 @router.post(
     "/audit-excel",
     summary="2. Проверить пакет и скачать 8-колоночный Excel-протокол",
@@ -84,9 +85,10 @@ async def audit_files_to_excel(
     is_reexamination: bool = Query(False, description="Повторная проверка / корректировка (без обязательной привязки к ВОР)"),
 ):
     raw_files = [(f.filename or "unnamed.xml", await f.read()) for f in files]
-    excel_stream = await asyncio.to_thread(
-        _audit_excel_sync, raw_files, rules, is_reexamination
-    )
+    async with _AUDIT_SEMAPHORE:
+        excel_stream = await asyncio.to_thread(
+            _audit_excel_sync, raw_files, rules, is_reexamination
+        )
     return StreamingResponse(
         excel_stream,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -105,6 +107,9 @@ async def audit_files_for_frontend(
     is_reexamination: bool = Query(False, description="Повторная проверка / корректировка"),
 ):
     raw_files = [(f.filename or "unnamed.xml", await f.read()) for f in files]
-    return await asyncio.to_thread(
-        _audit_json_sync, raw_files, rules, is_reexamination
-    )
+    async with _AUDIT_SEMAPHORE:
+        return await asyncio.to_thread(
+            _audit_json_sync, raw_files, rules, is_reexamination
+        )
+
+

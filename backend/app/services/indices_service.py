@@ -9,6 +9,9 @@ from lxml import etree
 import csv
 import io
 import zipfile
+import threading
+
+_INDICES_LOCK = threading.Lock()
 
 logger = logging.getLogger(__name__)
 
@@ -531,24 +534,40 @@ def index_all_dictionaries_indices(force: bool = False) -> dict[str, dict[str, i
     }
 
 
+# В init_indices_db() и во всех sqlite3.connect(...) замените вызов подключения на helper:
+def _connect_indices(readonly: bool = False) -> sqlite3.Connection:
+    if readonly and DB_INDICES_PATH.exists():
+        conn = sqlite3.connect(f"file:{DB_INDICES_PATH.as_posix()}?mode=ro", uri=True, timeout=30.0)
+    else:
+        conn = sqlite3.connect(DB_INDICES_PATH, timeout=30.0)
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
 def _ensure_indices_ready() -> bool:
-    """Автоматически доиндексирует новые файлы из indices/ и split-forms/ один раз до изменения справочников."""
+    """Потокобезопасная проверка и доиндексация справочников индексов."""
     global _INDICES_INITIALIZED
     if _INDICES_INITIALIZED:
         return True
-    init_indices_db()
-    ind_files = {p.name for p in INDICES_DIR.iterdir() if p.is_file() and p.suffix.lower() in (".json", ".xml")}
-    spl_files = {p.name for p in SPLIT_FORMS_DIR.iterdir() if p.is_file() and p.suffix.lower() in SPLIT_EXTS}
+    with _INDICES_LOCK:
+        if _INDICES_INITIALIZED:
+            return True
+        init_indices_db()
+        ind_files = {p.name for p in INDICES_DIR.iterdir() if p.is_file() and p.suffix.lower() in (".json", ".xml")}
+        spl_files = {p.name for p in SPLIT_FORMS_DIR.iterdir() if p.is_file() and p.suffix.lower() in SPLIT_EXTS}
 
-    with sqlite3.connect(DB_INDICES_PATH) as conn:
-        known = {(r[0], r[1]) for r in conn.execute("SELECT folder, filename FROM index_sources").fetchall()}
+        with _connect_indices(readonly=False) as conn:
+            known = {(r[0], r[1]) for r in conn.execute("SELECT folder, filename FROM index_sources").fetchall()}
 
-    if any(("indices", fn) not in known for fn in ind_files):
-        index_all_indices_dir(force=False)
-    if any(("split-forms", fn) not in known for fn in spl_files):
-        index_all_split_forms(force=False)
-    _INDICES_INITIALIZED = True
-    return True
+        if any(("indices", fn) not in known for fn in ind_files):
+            index_all_indices_dir(force=False)
+        if any(("split-forms", fn) not in known for fn in spl_files):
+            index_all_split_forms(force=False)
+        _INDICES_INITIALIZED = True
+        return True
+
 
 
 _INDICES_INITIALIZED = False
@@ -571,7 +590,7 @@ def find_split_resource(code: str, region_code: str, period: str = "") -> Option
     if not reg or not clean_code:
         return None
 
-    with sqlite3.connect(f"file:{DB_INDICES_PATH.as_posix()}?mode=ro", uri=True) as conn:
+    with _connect_indices(readonly=True) as conn:
 
         conn.row_factory = sqlite3.Row
         if period:
@@ -594,7 +613,7 @@ def find_split_gosr(gosr_code: str, region_code: str, period: str = "") -> Optio
     if not reg or not g_code:
         return None
 
-    with sqlite3.connect(f"file:{DB_INDICES_PATH.as_posix()}?mode=ro", uri=True) as conn:
+    with _connect_indices(readonly=True) as conn:
         conn.row_factory = sqlite3.Row
         if period:
             row = conn.execute(
@@ -616,7 +635,7 @@ def find_split_transport(code: str, region_code: str, period: str = "") -> Optio
     if not reg or not clean_code:
         return None
 
-    with sqlite3.connect(f"file:{DB_INDICES_PATH.as_posix()}?mode=ro", uri=True) as conn:
+    with  _connect_indices(readonly=True) as conn:
         conn.row_factory = sqlite3.Row
         if period:
             row = conn.execute(
@@ -636,7 +655,7 @@ def has_split_for_region(region_code: str, period: str = "") -> bool:
     reg = _norm_region(region_code)
     if not reg:
         return False
-    with sqlite3.connect(DB_INDICES_PATH) as conn:
+    with  _connect_indices(readonly=True) as conn:
         if period:
             row = conn.execute(
                 "SELECT 1 FROM index_sources WHERE folder = 'split-forms' AND region_code = ? AND period = ? LIMIT 1",
@@ -658,7 +677,7 @@ def find_bim_indices(region_code: str, period: str, object_type: str = "") -> Op
     if not reg or not per:
         return None
 
-    with sqlite3.connect(DB_INDICES_PATH) as conn:
+    with  _connect_indices(readonly=True) as conn:
         conn.row_factory = sqlite3.Row
         row = conn.execute(
             "SELECT * FROM bim_indices WHERE region_code = ? AND period = ? AND object_type = ? LIMIT 1",

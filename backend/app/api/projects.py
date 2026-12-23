@@ -23,6 +23,7 @@ from app.parsers.package_parser import parse_uploaded_package
 from app.validators.engine import AuditIssue, run_package_audit, export_issues_to_excel
 
 router = APIRouter()
+_AUDIT_SEMAPHORE = asyncio.Semaphore(2)
 
 _DB_PATH = str(settings.PROJECTS_DB_PATH)
 _WRITE_LOCK = threading.Lock()
@@ -273,6 +274,7 @@ async def upload_project_files(
                 )
                 con.commit()
             saved += 1
+            _invalidate_package_cache(project_id)
 
         rows = con.execute(
             "SELECT id, filename, size, uploaded_at FROM project_files"
@@ -310,6 +312,7 @@ async def delete_project_file(project_id: int, file_id: int):
         with _WRITE_LOCK:
             con.execute("DELETE FROM project_files WHERE id=?", (file_id,))
             con.commit()
+            _invalidate_package_cache(project_id)
     finally:
         con.close()
     (_project_dir(project_id) / row["filename"]).unlink(missing_ok=True)
@@ -557,7 +560,25 @@ async def audit_project(
     rules: Optional[List[str]] = Query(None, description="Коды правил (если пусто — все)"),
     is_reexamination: bool = Query(False, description="Повторная экспертиза"),
 ):
-    return await asyncio.to_thread(_run_audit_sync, project_id, rules, is_reexamination)
+    async with _AUDIT_SEMAPHORE:
+        return await asyncio.to_thread(_run_audit_sync, project_id, rules, is_reexamination)
+
+
+@router.post("/{project_id}/audit-excel", summary="Проверить проект и скачать Protocol_Audit.xlsx")
+async def audit_project_excel(
+    project_id: int,
+    rules: Optional[List[str]] = Query(None),
+    is_reexamination: bool = Query(False),
+):
+    async with _AUDIT_SEMAPHORE:
+        excel_stream = await asyncio.to_thread(
+            _run_audit_excel_sync, project_id, rules, is_reexamination
+        )
+    return StreamingResponse(
+        excel_stream,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="Protocol_Audit.xlsx"'},
+    )
 
 
 @router.get("/{project_id}/audit-runs", summary="История проверок проекта")
@@ -763,23 +784,6 @@ async def audit_run_protocol_excel(project_id: int, run_id: int):
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": 'attachment; filename="Protocol_Audit.xlsx"'},
     )
-
-
-@router.post("/{project_id}/audit-excel", summary="Проверить проект и скачать Protocol_Audit.xlsx")
-async def audit_project_excel(
-    project_id: int,
-    rules: Optional[List[str]] = Query(None),
-    is_reexamination: bool = Query(False),
-):
-    excel_stream = await asyncio.to_thread(
-        _run_audit_excel_sync, project_id, rules, is_reexamination
-    )
-    return StreamingResponse(
-        excel_stream,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="Protocol_Audit.xlsx"'},
-    )
-
 
 @router.post(
     "/{project_id}/protocol-excel",

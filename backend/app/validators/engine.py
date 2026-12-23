@@ -26,14 +26,26 @@ ACTIVE_XSD_SCHEMAS = {
 _xsd_cache: Dict[tuple, xmlschema.XMLSchema11] = {}
 
 
+# В _clean_rule_title:
 def _clean_rule_title(title: str) -> str:
     """Нормализует названия правил: убирает дублирование 'Проверка...' и упоминания ГГЭ/экспертизы."""
     t = (title or "").strip()
     t = re.sub(r"^Проверка\s+", "", t, flags=re.IGNORECASE)
-    t = re.sub(r"ГГЭ", "XML-формата Минстроя", t)
-    t = re.sub(r"повторн(ая|ой|ую)\s+экспертиз[а-я]*", r"повторн проверк", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bГГЭ\b", "XML-формата Минстроя", t)
+    t = re.sub(r"повторн(ая|ой|ую)\s+экспертиз[а-я]*", r"повторной проверки", t, flags=re.IGNORECASE)
     t = re.sub(r"экспертиз[а-я]*", "проверки", t, flags=re.IGNORECASE)
     return t[0].upper() + t[1:] if t else t
+
+
+# Добавить рядом с _get_xsd_validator:
+def warmup_xsd_schemas() -> int:
+    """Предзагружает и компилирует все активные XSD-схемы при старте сервера."""
+    loaded = 0
+    for key in ACTIVE_XSD_SCHEMAS:
+        if _get_xsd_validator(key) is not None:
+            loaded += 1
+    return loaded
+
 
 
 class AuditIssue(BaseModel):
@@ -358,7 +370,6 @@ def run_package_audit(
 
     return all_issues
 
-
 def export_issues_to_excel(issues: List[AuditIssue], template_path: Path = PROTOCOL_TEMPLATE) -> io.BytesIO:
     import openpyxl
 
@@ -369,38 +380,23 @@ def export_issues_to_excel(issues: List[AuditIssue], template_path: Path = PROTO
     ws = wb.active
     start_row = 2
 
-    if ws.max_row > start_row:
-        ws.delete_rows(start_row + 1, amount=ws.max_row - start_row)
+    if ws.max_row >= start_row:
+        ws.delete_rows(start_row, amount=ws.max_row - start_row + 1)
 
     if not issues:
-        for col in range(1, 9):
-            ws.cell(row=start_row, column=col, value="")
-        ws.cell(row=start_row, column=1, value="-")
-        ws.cell(row=start_row, column=5, value="Ошибок и несоответствий по XSD и выбранным правилам не выявлено.")
+        ws.append(["-", "", "", "", "Ошибок и несоответствий по XSD и выбранным правилам не выявлено.", "-", "-", ""])
     else:
-        if len(issues) > 1:
-            ws.insert_rows(start_row + 1, amount=len(issues) - 1)
-
-        for idx, err in enumerate(issues):
-            row = start_row + idx
-            if idx > 0:
-                for col in range(1, 9):
-                    src = ws.cell(row=start_row, column=col)
-                    dst = ws.cell(row=row, column=col)
-                    if src.has_style:
-                        dst.font = copy(src.font)
-                        dst.border = copy(src.border)
-                        dst.alignment = copy(src.alignment)
-                        dst.fill = copy(src.fill)
-
-            ws.cell(row=row, column=1, value=err.doc_type)
-            ws.cell(row=row, column=2, value=err.smeta_num)
-            ws.cell(row=row, column=3, value=err.position)
-            ws.cell(row=row, column=4, value=err.check_name)
-            ws.cell(row=row, column=5, value=err.description)
-            ws.cell(row=row, column=6, value=err.expected)
-            ws.cell(row=row, column=7, value=err.actual)
-            ws.cell(row=row, column=8, value=err.severity)
+        for err in issues:
+            ws.append([
+                err.doc_type,
+                err.smeta_num,
+                err.position,
+                err.check_name,
+                err.description,
+                err.expected,
+                err.actual,
+                err.severity,
+            ])
 
     out = io.BytesIO()
     wb.save(out)

@@ -674,7 +674,15 @@ export const api = {
 
   /** GET /api/projects/{id}/documents — разбор сохранённых файлов (структура документов, без проверок). */
   getProjectDocuments: (id: number | string) =>
-    getJson<{ documents: PackageDocument[] }>(`/api/projects/${id}/documents`),
+    getJson<{
+      documents: ParsedDocument[];
+      missing_split_forms?: {
+        region_code: string;
+        region_name: string;
+        period: string;
+        lsr_count: number;
+      }[];
+    }>(`/api/projects/${id}/documents`),
 
   /** POST /api/projects/{id}/audit — проверка сохранённых файлов проекта. */
   runProjectAudit: (id: number | string, rules: string[] | null, isReexamination: boolean) =>
@@ -762,6 +770,20 @@ export const api = {
     }
     return r.json();
   },
+
+    /**
+   * GET /api/projects/{id}/audit-runs/{runId} — загрузить сохранённый
+   * результат проверки (превью + агрегаты) без повторного запуска.
+   */
+  getAuditRun: async (id: number | string, runId: number): Promise<AuditResponse> => {
+    const r = await fetch(`${API_BASE}/api/projects/${id}/audit-runs/${runId}`);
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({ detail: r.statusText }));
+      throw new Error(err.detail || `Ошибка запроса: ${r.status}`);
+    }
+    return r.json();
+  },
+
 
   /**
    * GET /api/projects/{id}/audit-runs/{runId}/findings — страница полного

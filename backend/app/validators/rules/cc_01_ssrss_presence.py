@@ -1,36 +1,72 @@
 import re
 from collections import Counter
-from typing import List
+from typing import List, Tuple
 from app.validators.engine import register_rule, AuditIssue
 
 STAGE = "Перекрестные проверки"
 GROUP = "Проверка наличия ЛСР и ОСР (по номерам), указанных в ССРСС"
 
+
 def _norm_num(val: str) -> str:
     """Нормализует номер сметы (убирает пробелы и лишние префиксы)."""
     return re.sub(r"\s+", "", str(val or "")).strip()
 
+
+def _detect_kind(*parts: str) -> str:
+    raw = " ".join(str(p or "") for p in parts).lower()
+    if re.search(r"(?:^|[\s(._-])искл(?:[\s)._-]|$)", raw) or "исключ" in raw:
+        return "exclude"
+    if re.search(r"(?:^|[\s(._-])(?:доб|доп)(?:[\s)._-]|$)", raw) or "добавл" in raw:
+        return "add"
+    return "regular"
+
+
+def _doc_key(doc: dict) -> Tuple[str, str]:
+    s_num = _norm_num(doc.get("short_num", ""))
+    kind = doc.get("change_kind") or _detect_kind(
+        doc.get("full_num", ""), doc.get("filename", ""), doc.get("name", "")
+    )
+    return (s_num, kind)
+
+
+def _item_key(item: dict) -> Tuple[str, str]:
+    s_num = _norm_num(item.get("short_num", ""))
+    kind = item.get("change_kind") or _detect_kind(
+        item.get("reason", ""), item.get("link_file", ""), item.get("link", ""), item.get("name", "")
+    )
+    return (s_num, kind)
+
+
 @register_rule(code="CC-01-01", name="Проверка наличия ЛСР в ОСР / ССРСС", stage=STAGE, group=GROUP)
 def check_lsr_in_osr_or_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
     """Проверяет, что каждый загруженный ЛСР указан хотя бы в одном ОСР или ССРСС."""
-    issues = []
-    ssrss_list = package.get("ССРСС", [])
-    osr_list = package.get("ЛСР_ОСР_ИГНОР", package.get("ОСР", []))
+    issues: List[AuditIssue] = list()
+    ssrss_list = package.get("ССРСС", list())
+    osr_list = package.get("ЛСР_ОСР_ИГНОР", package.get("ОСР", list()))
     if not ssrss_list and not osr_list:
         return issues
 
-    mentioned = set()
+    mentioned_keys = set()
+    mentioned_nums = set()
     for doc in ssrss_list + osr_list:
-        for item in doc.get("items", []):
-            if item.get("short_num"):
-                mentioned.add(_norm_num(item["short_num"]))
+        _, parent_kind = _doc_key(doc)
+        for item in doc.get("items", list()):
+            s_num, kind = _item_key(item)
+            if kind == "regular" and parent_kind in ("add", "exclude"):
+                kind = parent_kind
+            if s_num:
+                mentioned_keys.add((s_num, kind))
+                mentioned_nums.add(s_num)
             if item.get("reason"):
-                mentioned.add(_norm_num(item["reason"]))
+                mentioned_nums.add(_norm_num(item["reason"]))
 
-    for lsr in package.get("ЛСР", []):
-        s_num = _norm_num(lsr.get("short_num", ""))
+    for lsr in package.get("ЛСР", list()):
+        s_num, kind = _doc_key(lsr)
         f_num = lsr.get("full_num", "")
-        if s_num and s_num not in mentioned:
+        if not s_num:
+            continue
+        matched = (s_num, kind) in mentioned_keys or (kind == "regular" and s_num in mentioned_nums)
+        if not matched:
             issues.append(AuditIssue(
                 rule_code="CC-01-01",
                 stage=STAGE,
@@ -44,25 +80,27 @@ def check_lsr_in_osr_or_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
                 severity="Ошибка",
             ))
     return issues
-
 @register_rule(code="CC-01-02", name="Проверка наличия ЛСР, указанных в ССРСС", stage=STAGE, group=GROUP)
 def check_ssrss_lsr_files_exist(package: dict, ctx: dict) -> List[AuditIssue]:
     """Проверяет, что все ЛСР, перечисленные в ССРСС, присутствуют в загруженном пакете файлов."""
-    issues = []
-    ssrss_list = package.get("ССРСС", [])
+    issues: List[AuditIssue] = list()
+    ssrss_list = package.get("ССРСС", list())
     if not ssrss_list:
         return issues
 
-    loaded_lsr_nums = {_norm_num(l["short_num"]) for l in package.get("ЛСР", []) if l.get("short_num")}
-    loaded_osr_nums = {_norm_num(o["short_num"]) for o in package.get("ОСР", []) if o.get("short_num")}
+    loaded_lsr_keys = {_doc_key(l) for l in package.get("ЛСР", list()) if l.get("short_num")}
+    loaded_lsr_nums = {k[0] for k in loaded_lsr_keys}
+    loaded_osr_keys = {_doc_key(o) for o in package.get("ОСР", list()) if o.get("short_num")}
+    loaded_osr_nums = {k[0] for k in loaded_osr_keys}
 
     for ssrss in ssrss_list:
-        for item in ssrss.get("items", []):
-            s_num = _norm_num(item.get("short_num", ""))
-            # Номер ЛСР обычно трехсоставной (XX-XX-XX), ОСР — двухсоставной (XX-XX)
+        for item in ssrss.get("items", list()):
+            s_num, kind = _item_key(item)
             if re.match(r"^\d{2}-\d{2}-\d{2}", s_num):
                 parent_osr = "-".join(s_num.split("-")[:2])
-                if s_num not in loaded_lsr_nums and parent_osr not in loaded_osr_nums:
+                has_lsr = (s_num, kind) in loaded_lsr_keys or (kind == "regular" and s_num in loaded_lsr_nums)
+                has_osr = (parent_osr, kind) in loaded_osr_keys or (kind == "regular" and parent_osr in loaded_osr_nums)
+                if not has_lsr and not has_osr:
                     issues.append(AuditIssue(
                         rule_code="CC-01-02",
                         stage=STAGE,
@@ -79,27 +117,34 @@ def check_ssrss_lsr_files_exist(package: dict, ctx: dict) -> List[AuditIssue]:
                     ))
     return issues
 
+
 @register_rule(code="CC-01-03", name="Проверка наличия ОСР в ССРСС", stage=STAGE, group=GROUP)
 def check_osr_in_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
     """Проверяет, что каждый загруженный ОСР указан хотя бы в одном ССРСС."""
-    issues = []
-    ssrss_list = package.get("ССРСС", [])
-    osr_list = package.get("ОСР", [])
+    issues: List[AuditIssue] = list()
+    ssrss_list = package.get("ССРСС", list())
+    osr_list = package.get("ОСР", list())
     if not ssrss_list or not osr_list:
         return issues
 
-    ssrss_mentioned = set()
+    ssrss_mentioned_keys = set()
+    ssrss_mentioned_nums = set()
     for ssrss in ssrss_list:
-        for item in ssrss.get("items", []):
-            if item.get("short_num"):
-                ssrss_mentioned.add(_norm_num(item["short_num"]))
+        for item in ssrss.get("items", list()):
+            s_num, kind = _item_key(item)
+            if s_num:
+                ssrss_mentioned_keys.add((s_num, kind))
+                ssrss_mentioned_nums.add(s_num)
             if item.get("reason"):
-                ssrss_mentioned.add(_norm_num(item["reason"]))
+                ssrss_mentioned_nums.add(_norm_num(item["reason"]))
 
     for osr in osr_list:
-        s_num = _norm_num(osr.get("short_num", ""))
+        s_num, kind = _doc_key(osr)
         f_num = osr.get("full_num", "")
-        if s_num and s_num not in ssrss_mentioned:
+        if not s_num:
+            continue
+        matched = (s_num, kind) in ssrss_mentioned_keys or (kind == "regular" and s_num in ssrss_mentioned_nums)
+        if not matched:
             issues.append(AuditIssue(
                 rule_code="CC-01-03",
                 stage=STAGE,
@@ -113,50 +158,53 @@ def check_osr_in_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
                 severity="Ошибка",
             ))
     return issues
-
 @register_rule(code="CC-01-04", name="Проверка наличия ОСР, указанных в ССРСС", stage=STAGE, group=GROUP)
 def check_ssrss_osr_files_exist(package: dict, ctx: dict) -> List[AuditIssue]:
     """Проверяет, что все ОСР, на которые ссылается ССРСС, загружены в пакет."""
-    issues = []
-    ssrss_list = package.get("ССРСС", [])
+    issues: List[AuditIssue] = list()
+    ssrss_list = package.get("ССРСС", list())
     if not ssrss_list:
         return issues
 
-    loaded_osr_nums = {_norm_num(o["short_num"]) for o in package.get("ОСР", []) if o.get("short_num")}
+    loaded_osr_keys = {_doc_key(o) for o in package.get("ОСР", list()) if o.get("short_num")}
+    loaded_osr_nums = {k[0] for k in loaded_osr_keys}
 
     for ssrss in ssrss_list:
-        for item in ssrss.get("items", []):
-            s_num = _norm_num(item.get("short_num", ""))
-            # Двухсоставной номер вида 01-02 (не 01-02-01)
-            if re.fullmatch(r"\d{2}-\d{2}", s_num) and s_num not in loaded_osr_nums:
-                issues.append(AuditIssue(
-                    rule_code="CC-01-04",
-                    stage=STAGE,
-                    group=GROUP,
-                    filename=ssrss["filename"],
-                    doc_type="ССРСС",
-                    smeta_num=ssrss.get("full_num", ""),
-                    position=str(item.get("num", "")),
-                    check_name=GROUP,
-                    description=f"Указанный в ССРСС объектный сметный расчет ({item.get('reason') or s_num}) отсутствует в проверяемом пакете документов",
-                    expected=item.get("reason") or s_num,
-                    actual="Отсутствует в пакете",
-                    severity="Ошибка",
-                ))
+        for item in ssrss.get("items", list()):
+            s_num, kind = _item_key(item)
+            if re.fullmatch(r"\d{2}-\d{2}", s_num):
+                has_osr = (s_num, kind) in loaded_osr_keys or (kind == "regular" and s_num in loaded_osr_nums)
+                if not has_osr:
+                    issues.append(AuditIssue(
+                        rule_code="CC-01-04",
+                        stage=STAGE,
+                        group=GROUP,
+                        filename=ssrss["filename"],
+                        doc_type="ССРСС",
+                        smeta_num=ssrss.get("full_num", ""),
+                        position=str(item.get("num", "")),
+                        check_name=GROUP,
+                        description=f"Указанный в ССРСС объектный сметный расчет ({item.get('reason') or s_num}) отсутствует в проверяемом пакете документов",
+                        expected=item.get("reason") or s_num,
+                        actual="Отсутствует в пакете",
+                        severity="Ошибка",
+                    ))
     return issues
+
 
 @register_rule(code="CC-01-05", name="Проверка наличия повторяющихся ЛСР, указанных в ССРСС", stage=STAGE, group=GROUP)
 def check_duplicate_lsr_in_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
-    """Выявляет дублирование одного и того же ЛСР в строках ССРСС."""
-    issues = []
-    for ssrss in package.get("ССРСС", []):
+    """Выявляет дублирование одного и того же ЛСР (с учётом доб./искл.) в строках ССРСС."""
+    issues: List[AuditIssue] = list()
+    for ssrss in package.get("ССРСС", list()):
         lsr_refs = [
-            _norm_num(it["short_num"])
-            for it in ssrss.get("items", [])
+            _item_key(it)
+            for it in ssrss.get("items", list())
             if re.match(r"^\d{2}-\d{2}-\d{2}", _norm_num(it.get("short_num", "")))
         ]
-        for num, cnt in Counter(lsr_refs).items():
+        for (num, kind), cnt in Counter(lsr_refs).items():
             if cnt > 1:
+                suffix = " (доб.)" if kind == "add" else (" (искл.)" if kind == "exclude" else "")
                 issues.append(AuditIssue(
                     rule_code="CC-01-05",
                     stage=STAGE,
@@ -165,25 +213,27 @@ def check_duplicate_lsr_in_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
                     doc_type="ССРСС",
                     smeta_num=ssrss.get("full_num", ""),
                     check_name=GROUP,
-                    description=f"В ССРСС обнаружено дублирование локального сметного расчета ({num}) — указан {cnt} раз(а)",
+                    description=f"В ССРСС обнаружено дублирование локального сметного расчета ({num}{suffix}) — указан {cnt} раз(а)",
                     expected="1",
                     actual=str(cnt),
                     severity="Ошибка",
                 ))
     return issues
 
+
 @register_rule(code="CC-01-06", name="Проверка наличия повторяющихся ОСР, указанных в ССРСС", stage=STAGE, group=GROUP)
 def check_duplicate_osr_in_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
-    """Выявляет дублирование одного и того же ОСР в строках ССРСС."""
-    issues = []
-    for ssrss in package.get("ССРСС", []):
+    """Выявляет дублирование одного и того же ОСР (с учётом доб./искл.) в строках ССРСС."""
+    issues: List[AuditIssue] = list()
+    for ssrss in package.get("ССРСС", list()):
         osr_refs = [
-            _norm_num(it["short_num"])
-            for it in ssrss.get("items", [])
+            _item_key(it)
+            for it in ssrss.get("items", list())
             if re.fullmatch(r"\d{2}-\d{2}", _norm_num(it.get("short_num", "")))
         ]
-        for num, cnt in Counter(osr_refs).items():
+        for (num, kind), cnt in Counter(osr_refs).items():
             if cnt > 1:
+                suffix = " (доб.)" if kind == "add" else (" (искл.)" if kind == "exclude" else "")
                 issues.append(AuditIssue(
                     rule_code="CC-01-06",
                     stage=STAGE,
@@ -192,19 +242,18 @@ def check_duplicate_osr_in_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
                     doc_type="ССРСС",
                     smeta_num=ssrss.get("full_num", ""),
                     check_name=GROUP,
-                    description=f"В ССРСС обнаружено дублирование объектного сметного расчета ({num}) — указан {cnt} раз(а)",
+                    description=f"В ССРСС обнаружено дублирование объектного сметного расчета ({num}{suffix}) — указан {cnt} раз(а)",
                     expected="1",
                     actual=str(cnt),
                     severity="Ошибка",
                 ))
     return issues
-
 @register_rule(code="CC-01-07", name="Проверка оформления ЛСР и ОСР в ССРСС", stage=STAGE, group=GROUP)
 def check_lsr_osr_formatting_in_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
     """Проверяет корректность формата шифра/номера ЛСР и ОСР в графе обоснования ССРСС."""
-    issues = []
-    for ssrss in package.get("ССРСС", []):
-        for item in ssrss.get("items", []):
+    issues: List[AuditIssue] = list()
+    for ssrss in package.get("ССРСС", list()):
+        for item in ssrss.get("items", list()):
             reason = (item.get("reason") or "").strip()
             if not reason:
                 issues.append(AuditIssue(
@@ -238,20 +287,20 @@ def check_lsr_osr_formatting_in_ssrss(package: dict, ctx: dict) -> List[AuditIss
                 ))
     return issues
 
+
 @register_rule(code="CC-01-08", name="Проверка соответствия уровня цен в сметных документах", stage=STAGE, group=GROUP)
 def check_price_level_consistency(package: dict, ctx: dict) -> List[AuditIssue]:
     """Проверяет согласованность уровня цен (базисный/текущий) между ССРСС, ОСР и ЛСР."""
-    issues = []
-    ssrss_list = package.get("ССРСС", [])
+    issues: List[AuditIssue] = list()
+    ssrss_list = package.get("ССРСС", list())
     if not ssrss_list:
         return issues
 
     ssrss_levels = {s.get("price_level") for s in ssrss_list if s.get("price_level")}
-    # Если загружен только один ССРСС (например, только текущий), проверяем соответствие ОСР
     if len(ssrss_levels) == 1:
         expected_lvl = next(iter(ssrss_levels))
         lvl_names = {"current": "текущий", "base": "базисный"}
-        for osr in package.get("ОСР", []):
+        for osr in package.get("ОСР", list()):
             osr_lvl = osr.get("price_level")
             if osr_lvl and osr_lvl != expected_lvl:
                 issues.append(AuditIssue(

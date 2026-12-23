@@ -88,12 +88,31 @@ export default function ProjectPage() {
   const hasStoredFiles = storedFiles.length > 0;
 
   const documentsQuery = useQuery({
-  queryKey: ["project-documents", id, storedFiles.length],
-  queryFn: () => api.getProjectDocuments(id),
-  enabled: hasStoredFiles,
-  gcTime: 60_000,
-  staleTime: 60_000,
+    queryKey: ["project-documents", id, storedFiles.length],
+    queryFn: () => api.getProjectDocuments(id),
+    enabled: hasStoredFiles,
+    gcTime: 30 * 60_000,
+    staleTime: 30 * 60_000,
   });
+
+  // Автозагрузка последнего завершённого протокола при открытии проекта
+  const latestRunQuery = useQuery({
+    queryKey: ["project-latest-run", id, storedFiles.length],
+    queryFn: async () => {
+      const { runs } = await api.listAuditRuns(id);
+      const lastDone = runs.find((r) => r.status === "done" && r.has_protocol);
+      if (!lastDone) return null;
+      return api.getAuditRun(id, lastDone.id);
+    },
+    enabled: hasStoredFiles && result === null,
+    staleTime: 30 * 60_000,
+  });
+
+  useEffect(() => {
+    if (result === null && latestRunQuery.data) {
+      setResult(latestRunQuery.data);
+    }
+  }, [latestRunQuery.data, result]);
 
   const documents: PackageDocument[] = documentsQuery.data?.documents ?? [];
   useEffect(() => {
@@ -119,11 +138,30 @@ export default function ProjectPage() {
     };
   }, []);
 
+  const splitUploadMutation = useMutation({
+    mutationFn: (files: File[]) => api.uploadSplitForms(files),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ["project-documents", id] });
+      queryClient.invalidateQueries({ queryKey: ["indices-status"] });
+      setUploadInfo(
+        `Сплит-форма загружена (${res.saved.map((s) => `${s.filename}: ${s.records_count} поз.`).join(", ")})`,
+      );
+      setPageError(null);
+    },
+    onError: (e: Error) => setPageError(e.message),
+  });
+
+
+  const missingSplits = documentsQuery.data?.missing_split_forms ?? [];
+
 
   const uploadMutation = useMutation({
     mutationFn: () => api.uploadFiles(id, pendingFiles),
     onSuccess: (res) => {
+      setResult(null);
       queryClient.invalidateQueries({ queryKey: ["project", id] });
+      queryClient.invalidateQueries({ queryKey: ["project-documents", id] });
+      queryClient.invalidateQueries({ queryKey: ["project-latest-run", id] });
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       setPendingFiles([]);
       setUploadInfo(
@@ -141,11 +179,15 @@ export default function ProjectPage() {
   const deleteFileMutation = useMutation({
     mutationFn: (fileId: number) => api.deleteFile(id, fileId),
     onSuccess: () => {
+      setResult(null);
       queryClient.invalidateQueries({ queryKey: ["project", id] });
+      queryClient.invalidateQueries({ queryKey: ["project-documents", id] });
+      queryClient.invalidateQueries({ queryKey: ["project-latest-run", id] });
       queryClient.invalidateQueries({ queryKey: ["projects"] });
     },
     onError: (e: Error) => setPageError(e.message),
   });
+
 
   const runAudit = async () => {
     if (!hasStoredFiles || running) return;
@@ -266,6 +308,38 @@ export default function ProjectPage() {
           ))}
         </nav>
       </header>
+      {missingSplits.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          <div>
+            <div className="font-semibold">
+              Для проверки смет РИМ требуется Сплит-форма ФГИС ЦС
+            </div>
+            <div className="mt-0.5 text-xs text-amber-800">
+              {missingSplits
+                .map(
+                  (m) =>
+                    `${m.region_name} (код ${m.region_code}), период ${m.period || "не указан"} — ${m.lsr_count} ЛСР`,
+                )
+                .join("; ")}
+            </div>
+          </div>
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-700">
+            {splitUploadMutation.isPending ? "Загрузка..." : "Дозагрузить Сплит-форму (.csv / .xlsx)"}
+            <input
+              type="file"
+              accept=".csv,.xlsx,.zip"
+              multiple
+              className="hidden"
+              disabled={splitUploadMutation.isPending}
+              onChange={(e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                  splitUploadMutation.mutate(Array.from(e.target.files));
+                }
+              }}
+            />
+          </label>
+        </div>
+      )}
 
       {pageError && (
         <div className="mx-4 mt-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-800">
@@ -515,7 +589,7 @@ function ProjectSidebar({
   compact,
 }: {
   project: ProjectT | undefined;
-  documentsQuery: ReturnType<typeof useQuery<{ documents: PackageDocument[] }>>;
+  documentsQuery: ReturnType<typeof useQuery<Awaited<ReturnType<typeof api.getProjectDocuments>>>>;
   hasStoredFiles: boolean;
   selectedDocKey: string | null;
   onSelect: (key: string) => void;

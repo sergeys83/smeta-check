@@ -380,7 +380,6 @@ def base_08_08_open_position_links(package: dict, ctx: dict) -> List[AuditIssue]
         items = lsr.get("items", [])
         item_nums = {str(it.get("num") or "").strip() for it in items if str(it.get("num") or "").strip()}
 
-        # Собираем все IDResourceLink со всех отдельных ресурсных позиций сметы
         global_linked_ids = {
             str(it.get("id_resource_link") or "").strip()
             for it in items
@@ -395,33 +394,27 @@ def base_08_08_open_position_links(package: dict, ctx: dict) -> List[AuditIssue]
             code = str(item.get("code") or "").strip()
             resources = item.get("resources") or []
 
-            # Уточняющие материалы внутри <Item><Resources> (схема 3.01)
-            local_refined = [r for r in resources if r.get("is_refined_override")]
             local_linked_ids = {
                 str(r.get("id_resource_link") or "").strip()
-                for r in local_refined
-                if str(r.get("id_resource_link") or "").strip()
+                for r in resources
+                if r.get("is_refined_override") and str(r.get("id_resource_link") or "").strip()
             }
             all_linked_ids = global_linked_ids | local_linked_ids
 
-            # Проверяем все неучтенные ресурсы из <Cost><Resources> (включая позиции с расходом 0)
             for res in resources:
                 if res.get("is_refined_override") or not res.get("is_unaccounted"):
                     continue
 
-                r_code = str(res.get("code") or "").strip()
-                r_name_low = _norm_text(res.get("name"))
-                # Строительный мусор (999-9899, 999-9900) в демонтажных расценках не требует привязки по IDResourceLink
-                if r_code.startswith(("999-9899", "999-9900")) or "строительный мусор" in r_name_low:
+                raw_qty = str(res.get("qty_per_unit") if res.get("qty_per_unit") is not None else res.get("norm_qty") or "").strip().upper()
+                if not raw_qty or raw_qty == "П" or _flt(raw_qty) <= 0.0:
                     continue
 
-                r_qty = _flt(res.get("qty_per_unit") or res.get("norm_qty"))
+                r_code = str(res.get("code") or "").strip()
                 id_res = str(res.get("id_resource") or "").strip()
                 linked_pos = str(res.get("linked_item_num") or res.get("link_num") or "").strip()
 
                 if id_res:
                     if id_res not in all_linked_ids:
-                        sev = "Замечание" if r_qty > 0 else "Уведомление"
                         issues.append(
                             AuditIssue(
                                 rule_code="BASE-08-08",
@@ -433,37 +426,35 @@ def base_08_08_open_position_links(package: dict, ctx: dict) -> List[AuditIssue]
                                 position=pos,
                                 check_name="Проверка наличия ссылок на открытую позицию норматива ЛСР",
                                 description=(
-                                    f'Не оформлена ссылка на "открытую" позицию норматива ({r_code}) '
+                                    f"Не оформлена ссылка на \"открытую\" позицию норматива ({r_code}) "
                                     f"в уточненных ресурсах в позиции ({pos})."
                                 ),
                                 expected="Привязка уточняющего ресурса по IDResourceLink",
                                 actual="Ссылка на позицию ресурса отсутствует",
-                                severity=sev,
+                                severity="Замечание",
                             )
                         )
-                elif linked_pos:
-                    if item_nums and linked_pos not in item_nums:
-                        issues.append(
-                            AuditIssue(
-                                rule_code="BASE-08-08",
-                                stage=STAGE,
-                                group=GROUP,
-                                filename=fn,
-                                doc_type="ЛСР",
-                                smeta_num=lsr_num,
-                                position=pos,
-                                check_name="Проверка наличия ссылок на открытую позицию норматива ЛСР",
-                                description=(
-                                    f"Неучтенный ресурс «{r_code}» в позиции {pos} ({code}) ЛСР ({lsr_num}) "
-                                    f"ссылается на несуществующую позицию № {linked_pos}."
-                                ),
-                                expected="Ссылка на существующую позицию ЛСР",
-                                actual=f"Ссылка на поз. {linked_pos} (не найдена)",
-                                severity="Ошибка",
-                            )
+                elif linked_pos and item_nums and linked_pos not in item_nums:
+                    issues.append(
+                        AuditIssue(
+                            rule_code="BASE-08-08",
+                            stage=STAGE,
+                            group=GROUP,
+                            filename=fn,
+                            doc_type="ЛСР",
+                            smeta_num=lsr_num,
+                            position=pos,
+                            check_name="Проверка наличия ссылок на открытую позицию норматива ЛСР",
+                            description=(
+                                f"Неучтенный ресурс «{r_code}» в позиции {pos} ({code}) ЛСР ({lsr_num}) "
+                                f"ссылается на несуществующую позицию № {linked_pos}."
+                            ),
+                            expected="Ссылка на существующую позицию ЛСР",
+                            actual=f"Ссылка на поз. {linked_pos} (не найдена)",
+                            severity="Ошибка",
                         )
+                    )
     return issues
-
 
 
 @register_rule(
@@ -586,7 +577,6 @@ def base_08_11_signatories_fio(package: dict, ctx: dict) -> List[AuditIssue]:
                 )
     return issues
 
-
 @register_rule(
     code="BASE-08-12",
     name="Проверка нумерации позиций ЛСР",
@@ -594,13 +584,20 @@ def base_08_11_signatories_fio(package: dict, ctx: dict) -> List[AuditIssue]:
     group=GROUP,
 )
 def base_08_12_lsr_items_numbering(package: dict, ctx: dict) -> List[AuditIssue]:
-    issues: List[AuditIssue] = []
-    for lsr in package.get("ЛСР", []):
+    issues: List[AuditIssue] = list()
+    for lsr in package.get("ЛСР", list()):
         fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
-        items = lsr.get("items", [])
+        items = lsr.get("items", list())
         if not items:
             continue
+
+        meta_low = f"{fn} {lsr_num} {lsr.get('name', '')}".lower()
+        is_exclude_lsr = bool(
+            lsr.get("change_kind") == "exclude"
+            or re.search(r"(?:^|[\s(._-])искл(?:[\s)._-]|$)", meta_low)
+            or "исключ" in meta_low
+        )
 
         expected_num = 1
         seen_nums = set()
@@ -647,7 +644,7 @@ def base_08_12_lsr_items_numbering(package: dict, ctx: dict) -> List[AuditIssue]
 
             if raw_num.isdigit():
                 num_int = int(raw_num)
-                if num_int != expected_num:
+                if not is_exclude_lsr and num_int != expected_num:
                     issues.append(
                         AuditIssue(
                             rule_code="BASE-08-12",

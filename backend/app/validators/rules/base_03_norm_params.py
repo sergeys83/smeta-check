@@ -59,23 +59,19 @@ def base_03_01_open_positions_xml(package: dict, ctx: dict) -> List[AuditIssue]:
     for lsr in package.get("ЛСР", []):
         lsr_fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or lsr_fn
-        items = lsr.get("items", [])
 
-        for item in items:
+        for item in lsr.get("items", []):
             if not item.get("is_work", True):
                 continue
+
             pos = str(item.get("num", ""))
             code = str(item.get("code") or "").strip()
             resources = item.get("resources") or []
 
             unacc_res = [
                 r for r in resources
-                if r.get("is_unaccounted")
-                and not r.get("is_refined_override")
-                and not str(r.get("code") or "").strip().startswith(("999-9899", "999-9900"))
-                and "строительный мусор" not in norm_text(r.get("name"))
+                if r.get("is_unaccounted") and not r.get("is_refined_override")
             ]
-
             has_open_marker = any(
                 re.match(r"^\d{2}\.\d+\.\d{2}\.\d{2}$", _clean_subres_code(r))
                 for r in unacc_res
@@ -105,7 +101,6 @@ def base_03_01_open_positions_xml(package: dict, ctx: dict) -> List[AuditIssue]:
                         )
                     )
     return issues
-
 
 
 @register_rule(
@@ -427,11 +422,11 @@ def base_03_08_resource_exclusion(package: dict, ctx: dict) -> List[AuditIssue]:
 def base_03_10_resource_consumption(package: dict, ctx: dict) -> List[AuditIssue]:
     issues: List[AuditIssue] = []
     for lsr, item, db_norm in _iter_matched_norms(package):
-        db_res_map = {
-            normalize_resource_code(r.get("res_code")): r
-            for r in (db_norm.get("resources") or [])
-            if str(r.get("res_code") or "").strip() and int(r.get("is_abstract") or 0) == 0
-        }
+        db_res_map: Dict[str, dict] = {}
+        for r in db_norm.get("resources") or []:
+            rc = normalize_resource_code(r.get("res_code"))
+            if rc and int(r.get("is_abstract") or 0) == 0 and rc not in db_res_map:
+                db_res_map[rc] = r
         if not db_res_map:
             continue
 
@@ -496,8 +491,9 @@ def base_03_11_resource_unit(package: dict, ctx: dict) -> List[AuditIssue]:
                 act_unit = str(res.get("unit") or "").strip()
                 if not raw_r_code or not act_unit or raw_r_code == "999-9900" or raw_r_code.upper().startswith(NON_BASE_PREFIXES):
                     continue
-                if re.match(r"^(?:1|2|3|4)-\d{3}-\d+$", _clean_subres_code(res)) or re.match(r"^\d{2}\.\d+\.\d{2}\.\d{2}$", _clean_subres_code(res)):
+                if re.match(r"^(?:1|2|3|4|5)-\d{3}-\d+$", _clean_subres_code(res)) or re.match(r"^\d{2}\.\d+\.\d{2}\.\d{2}$", _clean_subres_code(res)):
                     continue
+
                 db_res = lookup_resource_for_code(lsr, raw_r_code)
                 if not db_res or not db_res.get("unit"):
                     continue
@@ -621,8 +617,9 @@ def base_03_14_resource_name(package: dict, ctx: dict) -> List[AuditIssue]:
                 act_name = str(res.get("name") or "").strip()
                 if not raw_r_code or not act_name or raw_r_code.upper().startswith(NON_BASE_PREFIXES):
                     continue
-                if re.match(r"^(?:1|2|3|4)-\d{3}-\d+$", _clean_subres_code(res)) or re.match(r"^\d{2}\.\d+\.\d{2}\.\d{2}$", _clean_subres_code(res)):
-                    continue               
+                if re.match(r"^(?:1|2|3|4|5)-\d{3}-\d+$", _clean_subres_code(res)) or re.match(r"^\d{2}\.\d+\.\d{2}\.\d{2}$", _clean_subres_code(res)):
+                    continue
+               
                 db_res = lookup_resource_for_code(lsr, raw_r_code)
                 if not db_res or not db_res.get("name"):
                     continue

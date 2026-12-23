@@ -311,23 +311,36 @@ def cc_08_06_vor_quantities_match(package: dict, ctx: dict) -> List[AuditIssue]:
     stage=STAGE,
     group=GROUP,
 )
+@register_rule(
+    code="CC-08-07",
+    name="Проверка соответствия позиции ЛСР с работой ВОР",
+    stage=STAGE,
+    group=GROUP,
+)
 def cc_08_07_lsr_item_matches_vor_work(package: dict, ctx: dict) -> List[AuditIssue]:
     """
     Обратная проверка полноты переноса ВОР в смету:
-    проверяет, что каждая работа из загруженного ВОР учтена хотя бы в одной позиции ЛСР.
+    выдает 1 сводное замечание на файл ВОР (либо что ВОР не привязан вообще,
+    либо список непривязанных номеров позиций).
     """
-    issues: List[AuditIssue] = []
-    vor_list = package.get("ВОР", [])
-    lsr_list = package.get("ЛСР", [])
+    issues: List[AuditIssue] = list()
+    if (ctx or {}).get("is_reexamination"):
+        return issues
+
+    vor_list = package.get("ВОР", list())
+    lsr_list = package.get("ЛСР", list())
     if not vor_list or not lsr_list:
         return issues
 
     used_vor_positions = set()
+    used_vor_files = set()
     for lsr in lsr_list:
-        for item in lsr.get("items", []):
-            for lnk in item.get("vor_links") or []:
+        for item in lsr.get("items", list()):
+            for lnk in item.get("vor_links") or list():
                 f_key = _norm_filename(lnk.get("file"))
                 p_num = _norm_pos(lnk.get("pos"))
+                if f_key:
+                    used_vor_files.add(f_key)
                 if f_key and p_num:
                     used_vor_positions.add((f_key, p_num))
 
@@ -336,27 +349,57 @@ def cc_08_07_lsr_item_matches_vor_work(package: dict, ctx: dict) -> List[AuditIs
         vor_num = vor.get("full_num") or vor_fn
         f_key = _norm_filename(vor_fn)
 
-        for v_item in vor.get("items", []):
-            if v_item.get("is_sub_resource"):
-                continue
-            p_num = _norm_pos(v_item.get("num"))
-            if (f_key, p_num) not in used_vor_positions:
-                issues.append(
-                    AuditIssue(
-                        rule_code="CC-08-07",
-                        stage=STAGE,
-                        group=GROUP,
-                        filename=vor_fn,
-                        doc_type="ВОР",
-                        smeta_num=vor_num,
-                        position=p_num,
-                        check_name="Проверка соответствия позиции ЛСР с работой ВОР",
-                        description=(f"Работа №{p_num} «{v_item.get('name', '')}» из ВОР ({vor_num}) "
-                        f"не привязана ни к одной позиции в локальных сметных расчетах пакета."),
-                        expected="Учет работы ВОР в ЛСР",
-                        actual="Не привязана в ЛСР",
-                        severity="Замечание",
-                        )
-                )       
-    return issues
+        work_positions = [
+            _norm_pos(v_item.get("num"))
+            for v_item in vor.get("items", list())
+            if not v_item.get("is_sub_resource") and _norm_pos(v_item.get("num"))
+        ]
+        if not work_positions:
+            continue
 
+        unlinked_nums = [p for p in work_positions if (f_key, p) not in used_vor_positions]
+        if not unlinked_nums:
+            continue
+
+        if f_key not in used_vor_files or len(unlinked_nums) == len(work_positions):
+            issues.append(
+                AuditIssue(
+                    rule_code="CC-08-07",
+                    stage=STAGE,
+                    group=GROUP,
+                    filename=vor_fn,
+                    doc_type="ВОР",
+                    smeta_num=vor_num,
+                    position="Все позиции ВОР",
+                    check_name="Проверка соответствия позиции ЛСР с работой ВОР",
+                    description=f"Ведомость объемов работ ({vor_num}) не привязана ни к одной позиции локальных сметных расчетов пакета.",
+                    expected="Привязка позиций ВОР в ЛСР",
+                    actual=f"Не привязано ни одной позиции (всего {len(work_positions)})",
+                    severity="Замечание",
+                )
+            )
+        else:
+            shown = ", ".join(unlinked_nums[:30])
+            if len(unlinked_nums) > 30:
+                shown += f" и ещё {len(unlinked_nums) - 30}"
+            issues.append(
+                AuditIssue(
+                    rule_code="CC-08-07",
+                    stage=STAGE,
+                    group=GROUP,
+                    filename=vor_fn,
+                    doc_type="ВОР",
+                    smeta_num=vor_num,
+                    position=shown,
+                    check_name="Проверка соответствия позиции ЛСР с работой ВОР",
+                    description=(
+                        f"В ведомости объемов работ ({vor_num}) не привязаны к ЛСР "
+                        f"{len(unlinked_nums)} из {len(work_positions)} позиций: № {shown}."
+                    ),
+                    expected="Учет всех работ ВОР в ЛСР",
+                    actual=f"Не привязано позиций: {len(unlinked_nums)}",
+                    severity="Замечание",
+                )
+            )
+
+    return issues

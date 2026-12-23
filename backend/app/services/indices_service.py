@@ -1,4 +1,6 @@
+from functools import lru_cache
 import json
+import logging
 import re
 import sqlite3
 from pathlib import Path
@@ -7,6 +9,8 @@ from lxml import etree
 import csv
 import io
 import zipfile
+
+logger = logging.getLogger(__name__)
 
 SPLIT_EXTS = (".xlsx", ".csv")
 
@@ -258,10 +262,12 @@ def index_split_file(file_path: Path, force: bool = False) -> int:
 
         for r in rows[:15]:
             c0 = (r[0] if len(r) > 0 else "").lower()
-            c1 = (r[1] if len(r) > 1 else "").strip()
-            if "наименование субъекта" in c0 and c1:
-                subject_name = c1
-                break
+            if "наименование субъекта" in c0:
+                val_cell = next((c.strip() for c in r[1:] if c and c.strip()), "")
+                if val_cell:
+                    subject_name = val_cell
+                    break
+
         if not subject_name:
             m_subj = re.search(r"для ценовой зоны\s+(.+?)\s+на\s+\d\s+квартал", header_text, flags=re.IGNORECASE)
             if m_subj:
@@ -331,8 +337,75 @@ def index_split_file(file_path: Path, force: bool = False) -> int:
 
         total = len(res_batch)
         conn.execute("UPDATE index_sources SET records_count = ? WHERE id = ?", (total, source_id))
+        clear_split_caches()
         return total
 
+_LAST_SPLIT_DIR_MTIME: float = 0.0
+
+def _sync_split_forms_dir_if_changed() -> None:
+    """Проверяет mtime папки infra/dictionaries/split-forms и доиндексирует новые файлы без перезапуска."""
+    global _LAST_SPLIT_DIR_MTIME
+    if not SPLIT_FORMS_DIR.exists():
+        return
+    try:
+        cur_mtime = SPLIT_FORMS_DIR.stat().st_mtime
+        if cur_mtime != _LAST_SPLIT_DIR_MTIME:
+            index_all_split_forms(force=False)
+            _LAST_SPLIT_DIR_MTIME = cur_mtime
+    except Exception as exc:
+        logger.warning(f"Ошибка автосинхронизации папки split-forms: {exc}")
+
+
+def get_missing_split_forms_for_package(package: dict) -> list[dict]:
+    """Возвращает список (region_code, region_name, period, lsr_count) для смет РИМ без сплит-формы в БД."""
+    _sync_split_forms_dir_if_changed()
+    needed: dict[tuple[str, str], int] = {}
+
+    for lsr in package.get("ЛСР", []):
+        if "РИМ" not in str(lsr.get("method") or "").upper():
+            continue
+        meta = lsr.get("common_meta") or {}
+        reg = str(lsr.get("region_code") or meta.get("region_code") or "").strip()
+        if reg.isdigit():
+            reg = reg.zfill(2)
+        if not reg:
+            continue
+
+        raw_pl = str(lsr.get("current_price_level") or lsr.get("cur_price_level") or "").strip()
+        period = ""
+        m_q = re.search(r"(\d{4})\s*[-/._]?\s*Q?([1-4])", raw_pl, re.IGNORECASE)
+        if m_q:
+            period = f"{m_q.group(1)}-Q{m_q.group(2)}"
+        else:
+            m_ru = re.search(r"([1-4])\s*кв[^\d]*(\d{4})", raw_pl, re.IGNORECASE)
+            if m_ru:
+                period = f"{m_ru.group(2)}-Q{m_ru.group(1)}"
+
+        if not has_split_for_region(reg, period):
+            needed[(reg, period)] = needed.get((reg, period), 0) + 1
+
+    if not needed:
+        return []
+
+    subj_names: dict[str, str] = {}
+    try:
+        from app.services.price_zone_service import get_price_zones_data
+        for z in get_price_zones_data().get("all_zones", []):
+            sc = _norm_region(z.get("subject_code", ""))
+            if sc and sc not in subj_names:
+                subj_names[sc] = str(z.get("subject_name") or "").strip()
+    except Exception:
+        pass
+
+    return [
+        {
+            "region_code": reg,
+            "region_name": subj_names.get(reg, f"Субъект РФ {reg}"),
+            "period": period,
+            "lsr_count": cnt,
+        }
+        for (reg, period), cnt in sorted(needed.items())
+    ]
 
 
 def index_bim_file(file_path: Path, force: bool = False) -> int:
@@ -446,6 +519,7 @@ def index_all_split_forms(force: bool = False) -> dict[str, int]:
     for fp in sorted(SPLIT_FORMS_DIR.iterdir()):
         if fp.is_file() and fp.suffix.lower() in SPLIT_EXTS:
             stats[fp.name] = index_split_file(fp, force=force)
+    clear_split_caches()
     return stats
 
 
@@ -458,7 +532,10 @@ def index_all_dictionaries_indices(force: bool = False) -> dict[str, dict[str, i
 
 
 def _ensure_indices_ready() -> bool:
-    """Автоматически доиндексирует новые файлы из indices/ и split-forms/ при первом обращении."""
+    """Автоматически доиндексирует новые файлы из indices/ и split-forms/ один раз до изменения справочников."""
+    global _INDICES_INITIALIZED
+    if _INDICES_INITIALIZED:
+        return True
     init_indices_db()
     ind_files = {p.name for p in INDICES_DIR.iterdir() if p.is_file() and p.suffix.lower() in (".json", ".xml")}
     spl_files = {p.name for p in SPLIT_FORMS_DIR.iterdir() if p.is_file() and p.suffix.lower() in SPLIT_EXTS}
@@ -470,9 +547,23 @@ def _ensure_indices_ready() -> bool:
         index_all_indices_dir(force=False)
     if any(("split-forms", fn) not in known for fn in spl_files):
         index_all_split_forms(force=False)
+    _INDICES_INITIALIZED = True
     return True
 
 
+_INDICES_INITIALIZED = False
+
+def clear_split_caches() -> None:
+    """Сбрасывает LRU-кэш поиска по сплит-формам и индексам после загрузки/удаления файлов."""
+    global _INDICES_INITIALIZED
+    _INDICES_INITIALIZED = False
+    find_split_resource.cache_clear()
+    find_split_gosr.cache_clear()
+    find_split_transport.cache_clear()
+    has_split_for_region.cache_clear()
+
+
+@lru_cache(maxsize=32768)
 def find_split_resource(code: str, region_code: str, period: str = "") -> Optional[dict[str, Any]]:
     _ensure_indices_ready()
     reg = _norm_region(region_code)
@@ -480,7 +571,8 @@ def find_split_resource(code: str, region_code: str, period: str = "") -> Option
     if not reg or not clean_code:
         return None
 
-    with sqlite3.connect(DB_INDICES_PATH) as conn:
+    with sqlite3.connect(f"file:{DB_INDICES_PATH.as_posix()}?mode=ro", uri=True) as conn:
+
         conn.row_factory = sqlite3.Row
         if period:
             row = conn.execute(
@@ -494,7 +586,7 @@ def find_split_resource(code: str, region_code: str, period: str = "") -> Option
             ).fetchone()
         return dict(row) if row else None
 
-
+@lru_cache(maxsize=32768)
 def find_split_gosr(gosr_code: str, region_code: str, period: str = "") -> Optional[dict[str, Any]]:
     _ensure_indices_ready()
     reg = _norm_region(region_code)
@@ -502,7 +594,7 @@ def find_split_gosr(gosr_code: str, region_code: str, period: str = "") -> Optio
     if not reg or not g_code:
         return None
 
-    with sqlite3.connect(DB_INDICES_PATH) as conn:
+    with sqlite3.connect(f"file:{DB_INDICES_PATH.as_posix()}?mode=ro", uri=True) as conn:
         conn.row_factory = sqlite3.Row
         if period:
             row = conn.execute(
@@ -516,7 +608,7 @@ def find_split_gosr(gosr_code: str, region_code: str, period: str = "") -> Optio
             ).fetchone()
         return dict(row) if row else None
 
-
+@lru_cache(maxsize=32768)
 def find_split_transport(code: str, region_code: str, period: str = "") -> Optional[dict[str, Any]]:
     _ensure_indices_ready()
     reg = _norm_region(region_code)
@@ -524,7 +616,7 @@ def find_split_transport(code: str, region_code: str, period: str = "") -> Optio
     if not reg or not clean_code:
         return None
 
-    with sqlite3.connect(DB_INDICES_PATH) as conn:
+    with sqlite3.connect(f"file:{DB_INDICES_PATH.as_posix()}?mode=ro", uri=True) as conn:
         conn.row_factory = sqlite3.Row
         if period:
             row = conn.execute(
@@ -538,7 +630,7 @@ def find_split_transport(code: str, region_code: str, period: str = "") -> Optio
             ).fetchone()
         return dict(row) if row else None
 
-
+@lru_cache(maxsize=32768)
 def has_split_for_region(region_code: str, period: str = "") -> bool:
     _ensure_indices_ready()
     reg = _norm_region(region_code)

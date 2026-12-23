@@ -20,7 +20,7 @@ GROUP = "Сверка смет РИМ со Сплит-формой ФГИС ЦС
 PRICE_TOLERANCE = 0.02
 INDEX_TOLERANCE = 0.01
 
-LABOR_CODE_RE = re.compile(r"^(?:1|2|3|4)-\d{3}-\d+$")
+LABOR_CODE_RE = re.compile(r"^(?:1|2|3|4|5)-\d{3}-\d+$")
 
 def _get_lsr_region_and_period(lsr: dict) -> Tuple[str, str]:
     meta = lsr.get("common_meta") or {}

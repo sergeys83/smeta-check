@@ -1,4 +1,5 @@
-from typing import List
+import re
+from typing import Dict, List, Optional, Tuple
 from app.validators.engine import register_rule, AuditIssue
 
 STAGE = "Перекрестные проверки"
@@ -12,21 +13,69 @@ def _strip_prefix(num_str: str, prefix: str) -> str:
     return s
 
 
+def _detect_kind(*parts: str) -> str:
+    raw = " ".join(str(p or "") for p in parts).lower()
+    if re.search(r"(?:^|[\s(._-])искл(?:[\s)._-]|$)", raw) or "исключ" in raw:
+        return "exclude"
+    if re.search(r"(?:^|[\s(._-])(?:доб|доп)(?:[\s)._-]|$)", raw) or "добавл" in raw:
+        return "add"
+    return "regular"
+
+
+def _doc_key(doc: dict) -> Tuple[str, str]:
+    s_num = str(doc.get("short_num") or "").strip()
+    kind = doc.get("change_kind") or _detect_kind(
+        doc.get("full_num", ""), doc.get("filename", ""), doc.get("name", "")
+    )
+    return (s_num, kind)
+
+
+def _find_matching_lsr(
+    item: dict,
+    osr_kind: str,
+    lsr_by_key: Dict[Tuple[str, str], dict],
+    lsr_by_short: Dict[str, dict],
+) -> Optional[dict]:
+    short_num = str(item.get("short_num") or "").strip()
+    if not short_num:
+        return None
+    item_kind = item.get("change_kind") or _detect_kind(
+        item.get("reason", ""), item.get("link_file", ""), item.get("name", "")
+    )
+    if item_kind == "regular" and osr_kind in ("add", "exclude"):
+        item_kind = osr_kind
+
+    if (short_num, item_kind) in lsr_by_key:
+        return lsr_by_key[(short_num, item_kind)]
+    if item_kind == "regular" and short_num in lsr_by_short:
+        return lsr_by_short[short_num]
+    return None
+
+
 def _compare_osr_cost(package: dict, cost_key: str, cost_label: str, rule_code: str) -> List[AuditIssue]:
     issues: List[AuditIssue] = []
-    lsr_by_short = {d["short_num"]: d for d in package.get("ЛСР", []) if d.get("short_num")}
+    lsr_by_key: Dict[Tuple[str, str], dict] = {}
+    lsr_by_short: Dict[str, dict] = {}
+
+    for d in package.get("ЛСР", []):
+        s_num, kind = _doc_key(d)
+        if not s_num:
+            continue
+        lsr_by_key[(s_num, kind)] = d
+        if s_num not in lsr_by_short or kind == "regular":
+            lsr_by_short[s_num] = d
 
     for osr in package.get("ОСР", []):
+        _, osr_kind = _doc_key(osr)
         osr_clean = _strip_prefix(osr.get("full_num") or osr.get("short_num"), "ОСР")
         is_pnr_osr = "ПНР" in str(osr.get("reason", "")).upper()
 
         for item in osr.get("items", []):
-            short_num = item.get("short_num", "")
-            lsr = lsr_by_short.get(short_num)
+            lsr = _find_matching_lsr(item, osr_kind, lsr_by_key, lsr_by_short)
             if not lsr:
                 continue
 
-            lsr_clean = _strip_prefix(lsr.get("full_num") or short_num, "ЛСР")
+            lsr_clean = _strip_prefix(lsr.get("full_num") or item.get("short_num", ""), "ЛСР")
             osr_val = round(float(item.get(cost_key, 0.0)), 2)
 
             if is_pnr_osr and cost_key in ("total", "other") and lsr.get("idle_total_rub", 0.0) > 0:

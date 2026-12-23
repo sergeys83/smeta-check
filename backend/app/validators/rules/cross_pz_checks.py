@@ -310,6 +310,7 @@ def px_02_objects_in_pz(package: dict, ctx: dict) -> List[AuditIssue]:
 # ---------------------------------------------------------------------------
 # PX-03. Комплектность пакета сметных документов
 # ---------------------------------------------------------------------------
+
 @register_rule(
     code="PX-03",
     name="Проверка наличия сметных документов в пакете сметных документов",
@@ -317,27 +318,40 @@ def px_02_objects_in_pz(package: dict, ctx: dict) -> List[AuditIssue]:
     group=GROUP,
 )
 def px_03_package_completeness(package: dict, ctx: dict) -> List[AuditIssue]:
-    issues: List[AuditIssue] = []
-    osr_docs = package.get("ОСР", [])
-    lsr_docs = package.get("ЛСР", [])
-    ssrss_docs = package.get("ССРСС", [])
-    vor_docs = package.get("ВОР", [])
-    ka_docs = package.get("КА", [])
+    issues: List[AuditIssue] = list()
+    osr_docs = package.get("ОСР", list())
+    lsr_docs = package.get("ЛСР", list())
+    ssrss_docs = package.get("ССРСС", list())
+    vor_docs = package.get("ВОР", list())
+    ka_docs = package.get("КА", list())
+    is_reexam = bool((ctx or {}).get("is_reexamination"))
 
-    def prefixes(docs):
-        out = set()
-        for d in docs:
-            num = (d.get("short_num") or d.get("full_num") or "").strip()
-            parts = num.split("-")
-            if len(parts) >= 2:
-                out.add(f"{parts[0]}-{parts[1]}")
-        return out
+    def _kind(d: dict) -> str:
+        if d.get("change_kind"):
+            return str(d["change_kind"])
+        raw = f"{d.get('filename', '')} {d.get('full_num', '')} {d.get('name', '')}".lower()
+        if re.search(r"(?:^|[\s(._-])искл(?:[\s)._-]|$)", raw) or "исключ" in raw:
+            return "exclude"
+        if re.search(r"(?:^|[\s(._-])(?:доб|доп)(?:[\s)._-]|$)", raw) or "добавл" in raw:
+            return "add"
+        return "regular"
 
-    osr_prefixes = prefixes(osr_docs)
-    lsr_prefixes = prefixes(lsr_docs)
-    vor_prefixes = prefixes(vor_docs)
+    def _pref(d: dict) -> str:
+        num = (d.get("short_num") or d.get("full_num") or "").strip()
+        parts = num.split("-")
+        return f"{parts[0]}-{parts[1]}" if len(parts) >= 2 else ""
 
-    if (osr_docs or lsr_docs) and not ssrss_docs:
+    osr_keys = {(_pref(d), _kind(d)) for d in osr_docs if _pref(d)}
+    osr_regular_prefs = {p for p, k in osr_keys if k == "regular"}
+    vor_prefs = {_pref(d) for d in vor_docs if _pref(d)}
+
+    lsr_by_key: dict = dict()
+    for d in lsr_docs:
+        p = _pref(d)
+        if p:
+            lsr_by_key.setdefault((p, _kind(d)), list()).append(d)
+
+    if (osr_docs or lsr_docs) and not ssrss_docs and not is_reexam:
         issues.append(_issue(
             "PX-03", "Проверка наличия сметных документов в пакете сметных документов",
             "",
@@ -346,7 +360,7 @@ def px_03_package_completeness(package: dict, ctx: dict) -> List[AuditIssue]:
             doc_type="ССРСС",
         ))
 
-    if ssrss_docs and not osr_docs:
+    if ssrss_docs and not osr_docs and len(lsr_docs) > 1:
         issues.append(_issue(
             "PX-03", "Проверка наличия сметных документов в пакете сметных документов",
             "",
@@ -354,34 +368,42 @@ def px_03_package_completeness(package: dict, ctx: dict) -> List[AuditIssue]:
             doc_type="ОСР",
         ))
 
-    for p in sorted(osr_prefixes - lsr_prefixes):
-        issues.append(_issue(
-            "PX-03", "Проверка наличия сметных документов в пакете сметных документов",
-            "",
-            f"Для объектного сметного расчета с префиксом «{p}» в пакете нет ни одного "
-            f"локального сметного расчета (ЛСР {p}-…).",
-            doc_type="ЛСР",
-        ))
+    for p, k in sorted(osr_keys):
+        if (p, k) not in lsr_by_key and not (k == "regular" and any(lp == p for lp, _ in lsr_by_key)):
+            suffix = " (доб.)" if k == "add" else (" (искл.)" if k == "exclude" else "")
+            issues.append(_issue(
+                "PX-03", "Проверка наличия сметных документов в пакете сметных документов",
+                "",
+                f"Для объектного сметного расчета «{p}{suffix}» в пакете нет ни одного "
+                f"локального сметного расчета (ЛСР {p}-…).",
+                doc_type="ЛСР",
+            ))
 
-    for p in sorted(lsr_prefixes - osr_prefixes):
-        issues.append(_issue(
-            "PX-03", "Проверка наличия сметных документов в пакете сметных документов",
-            "",
-            f"Локальные сметные расчеты с префиксом «{p}» не привязаны к объектному "
-            f"сметному расчету (ОСР {p}) — он отсутствует в пакете.",
-            doc_type="ОСР",
-            severity="Предупреждение",
-        ))
+    for (p, k), group_lsrs in sorted(lsr_by_key.items()):
+        has_osr = (p, k) in osr_keys or (k == "regular" and p in osr_regular_prefs)
+        # Если на объект внутри контура приходится только 1 ЛСР, ОСР не требуется (включается напрямую в ССРСС)
+        if not has_osr and len(group_lsrs) > 1:
+            suffix = " (доб.)" if k == "add" else (" (искл.)" if k == "exclude" else "")
+            issues.append(_issue(
+                "PX-03", "Проверка наличия сметных документов в пакете сметных документов",
+                "",
+                f"Локальные сметные расчеты «{p}{suffix}» ({len(group_lsrs)} шт.) не привязаны к объектному "
+                f"сметному расчету (ОСР {p}{suffix}) — он отсутствует в пакете.",
+                doc_type="ОСР",
+                severity="Предупреждение",
+            ))
 
-    for p in sorted(lsr_prefixes - vor_prefixes):
-        issues.append(_issue(
-            "PX-03", "Проверка наличия сметных документов в пакете сметных документов",
-            "",
-            f"Для локальных сметных расчетов с префиксом «{p}» в пакете нет ведомости "
-            f"объемов работ (ВОР {p}-…).",
-            doc_type="ВОР",
-            severity="Предупреждение",
-        ))
+    if not is_reexam:
+        active_lsr_prefs = {p for (p, k) in lsr_by_key if k != "exclude"}
+        for p in sorted(active_lsr_prefs - vor_prefs):
+            issues.append(_issue(
+                "PX-03", "Проверка наличия сметных документов в пакете сметных документов",
+                "",
+                f"Для локальных сметных расчетов с префиксом «{p}» в пакете нет ведомости "
+                f"объемов работ (ВОР {p}-…).",
+                doc_type="ВОР",
+                severity="Предупреждение",
+            ))
 
     if (osr_docs or lsr_docs) and not ka_docs:
         issues.append(_issue(

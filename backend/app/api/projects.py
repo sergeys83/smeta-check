@@ -2,6 +2,8 @@
 запуск пакетной проверки по уже сохранённым файлам проекта.
 """
 import asyncio
+import gzip
+import pickle
 import json
 import shutil
 import sqlite3
@@ -313,6 +315,67 @@ async def delete_project_file(project_id: int, file_id: int):
     (_project_dir(project_id) / row["filename"]).unlink(missing_ok=True)
     return {"ok": True}
 
+_PARSER_CACHE_VERSION = "3.01.1"
+
+
+def _package_cache_path(project_id: int) -> Path:
+    cache_dir = _project_dir(project_id) / "cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return cache_dir / "parsed_package.pkl.gz"
+
+
+def _invalidate_package_cache(project_id: int) -> None:
+    cache_file = _project_dir(project_id) / "cache" / "parsed_package.pkl.gz"
+    cache_file.unlink(missing_ok=True)
+
+
+def _compute_files_signature(project_id: int) -> list[tuple[str, int, int]]:
+    target_dir = _project_dir(project_id)
+    sig: list[tuple[str, int, int]] = []
+    for p in sorted(target_dir.iterdir()):
+        if p.is_file() and p.suffix.lower() in _ALLOWED_EXT:
+            st = p.stat()
+            sig.append((p.name, st.st_size, st.st_mtime_ns))
+    return sig
+
+
+def _get_or_parse_package_sync(project_id: int, raw_files: list[tuple[str, bytes]]) -> dict:
+    """Возвращает разобранный package из дискового кэша проекта или парсит и сохраняет его."""
+    sig = _compute_files_signature(project_id)
+    cache_path = _package_cache_path(project_id)
+
+    if cache_path.exists():
+        try:
+            with gzip.open(cache_path, "rb") as f:
+                cached = pickle.load(f)
+            if (
+                isinstance(cached, dict)
+                and cached.get("version") == _PARSER_CACHE_VERSION
+                and cached.get("signature") == sig
+                and isinstance(cached.get("package"), dict)
+            ):
+                logger.debug(f"Проект {project_id}: пакет загружен из кэша ({len(sig)} файлов)")
+                return cached["package"]
+        except Exception as exc:
+            logger.warning(f"Проект {project_id}: ошибка чтения кэша пакета ({exc}), перепарсинг")
+
+    package = parse_uploaded_package(raw_files)
+    # Исключаем сырые байты вложений из дискового кэша, чтобы не раздувать файл
+    cacheable_pkg = {k: v for k, v in package.items() if k != "attached_files_data"}
+    try:
+        tmp_path = cache_path.with_suffix(".tmp")
+        with gzip.open(tmp_path, "wb", compresslevel=3) as f:
+            pickle.dump(
+                {"version": _PARSER_CACHE_VERSION, "signature": sig, "package": cacheable_pkg},
+                f,
+                protocol=pickle.HIGHEST_PROTOCOL,
+            )
+        tmp_path.replace(cache_path)
+    except Exception as exc:
+        logger.warning(f"Проект {project_id}: не удалось сохранить кэш пакета ({exc})")
+
+    return package
+
 
 def _load_project_files_sync(project_id: int) -> list[tuple[str, bytes]]:
     con = _conn()
@@ -338,11 +401,19 @@ def _load_project_files_sync(project_id: int) -> list[tuple[str, bytes]]:
         )
     return raw_files
 
-
 def _run_documents_sync(project_id: int) -> dict:
+    from app.services.indices_service import get_missing_split_forms_for_package
+
     raw_files = _load_project_files_sync(project_id)
-    package = parse_uploaded_package(raw_files)
-    return {"documents": package["documents"]}
+    package = _get_or_parse_package_sync(project_id, raw_files)
+    light_docs = []
+    for doc in package.get("documents", list()):
+        d = {k: v for k, v in doc.items() if k not in ("raw_xml", "attached_files_data")}
+        light_docs.append(d)
+    return {
+        "documents": light_docs,
+        "missing_split_forms": get_missing_split_forms_for_package(package),
+    }
 
 
 def _run_audit_sync(project_id: int, rules: Optional[List[str]], is_reexamination: bool) -> dict:
@@ -371,7 +442,7 @@ def _run_audit_sync(project_id: int, rules: Optional[List[str]], is_reexaminatio
     counts = {"total": 0, "errors": 0, "remarks": 0, "notices": 0}
     protocol_path: Optional[Path] = None
     try:
-        package = parse_uploaded_package(raw_files)
+        package = _get_or_parse_package_sync(project_id, raw_files)
         issues = run_package_audit(
             raw_files, package, selected_rules=rules, is_reexamination=is_reexamination
         )
@@ -465,7 +536,7 @@ def _run_audit_sync(project_id: int, rules: Optional[List[str]], is_reexaminatio
 
 def _run_audit_excel_sync(project_id: int, rules: Optional[List[str]], is_reexamination: bool):
     raw_files = _load_project_files_sync(project_id)
-    package = parse_uploaded_package(raw_files)
+    package = _get_or_parse_package_sync(project_id, raw_files)
     issues = run_package_audit(
         raw_files, package, selected_rules=rules, is_reexamination=is_reexamination
     )
@@ -570,6 +641,95 @@ async def audit_run_findings(
     return await asyncio.to_thread(
         _findings_page_sync, project_id, run_id, offset, limit, severity, rule_code, filename
     )
+
+def _load_saved_run_result_sync(project_id: int, run_id: int) -> dict:
+    """Собирает объект AuditResult из сохранённого JSONL-протокола и кэша пакета."""
+    con = _conn()
+    try:
+        run = _get_run_or_404(con, project_id, run_id)
+    finally:
+        con.close()
+
+    if run["status"] != "done":
+        raise HTTPException(status_code=400, detail="Проверка ещё не завершена или завершилась с ошибкой")
+
+    path = Path(run["protocol_path"]) if run["protocol_path"] else None
+    if not path or not path.exists():
+        raise HTTPException(status_code=404, detail="Файл протокола этой проверки не найден")
+
+    raw_files = _load_project_files_sync(project_id)
+    package = _get_or_parse_package_sync(project_id, raw_files)
+
+    by_document: dict[str, dict] = {}
+    by_rule_counter: Counter = Counter()
+    preview_all: list[dict] = []
+    preview_by_file: dict[str, list[dict]] = {}
+    counts = {"total": 0, "errors": 0, "remarks": 0, "notices": 0}
+
+    with path.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            it = json.loads(line)
+            counts["total"] += 1
+            sev = it.get("severity")
+            if sev == "Ошибка":
+                counts["errors"] += 1
+            elif sev == "Замечание":
+                counts["remarks"] += 1
+            elif sev == "Уведомление":
+                counts["notices"] += 1
+
+            key = it.get("filename") or "Пакет в целом"
+            d = by_document.setdefault(
+                key,
+                {"filename": key, "total": 0, "errors": 0, "remarks": 0, "notices": 0},
+            )
+            d["total"] += 1
+            if sev == "Ошибка":
+                d["errors"] += 1
+            elif sev == "Замечание":
+                d["remarks"] += 1
+            elif sev == "Уведомление":
+                d["notices"] += 1
+
+            by_rule_counter[(it.get("rule_code") or "", it.get("check_name") or it.get("group") or "")] += 1
+
+            if len(preview_all) < _PROTOCOL_PREVIEW_LIMIT:
+                preview_all.append(it)
+            per_doc = preview_by_file.setdefault(key, [])
+            if len(per_doc) < _PER_DOC_PREVIEW_LIMIT:
+                per_doc.append(it)
+
+    by_rule = [
+        {"rule_code": code, "check_name": name, "total": total}
+        for (code, name), total in by_rule_counter.most_common(_TOP_RULES_IN_AGGREGATES)
+    ]
+    by_document_list = sorted(by_document.values(), key=lambda x: -x["total"])
+
+    return {
+        "documents": package.get("documents", []),
+        "protocol_all": preview_all,
+        "protocol_by_document": preview_by_file,
+        "summary": counts,
+        "run_id": run_id,
+        "full_count": counts["total"],
+        "returned": len(preview_all),
+        "truncated": counts["total"] > len(preview_all),
+        "aggregates": {
+            "by_document": by_document_list,
+            "by_rule": by_rule,
+        },
+    }
+
+
+@router.get(
+    "/{project_id}/audit-runs/{run_id}",
+    summary="Получить сохранённый результат проверки (превью + агрегаты) без повторного запуска",
+)
+async def get_audit_run_result(project_id: int, run_id: int):
+    return await asyncio.to_thread(_load_saved_run_result_sync, project_id, run_id)
 
 
 def _run_excel_from_protocol_sync(project_id: int, run_id: int):

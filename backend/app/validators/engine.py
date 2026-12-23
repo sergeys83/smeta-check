@@ -253,6 +253,63 @@ def validate_package_xsd(raw_files: list[tuple[str, bytes]]) -> List[AuditIssue]
             ))
 
     return issues
+    
+def _is_exclude_doc(doc: dict) -> bool:
+    """Определяет, относится ли документ к сметам на исключение (искл.)."""
+    if doc.get("change_kind") == "exclude":
+        return True
+    raw = " ".join(
+        str(doc.get(k) or "")
+        for k in ("filename", "full_num", "short_num", "name", "reason")
+    ).lower()
+    return bool(re.search(r"(?:^|[\s(._-])искл(?:[\s)._-]|$)", raw) or "исключ" in raw)
+
+def _filter_package_without_exclude(package: dict) -> dict:
+    """Возвращает копию пакета без смет на исключение (искл.)."""
+    lsr_list = package.get("ЛСР", list())
+    if not any(_is_exclude_doc(d) for d in lsr_list):
+        return package
+
+    filtered = dict(package)
+    filtered["ЛСР"] = [d for d in lsr_list if not _is_exclude_doc(d)]
+    if "documents" in filtered:
+        filtered["documents"] = [
+            d for d in filtered["documents"]
+            if not (d.get("doc_type") == "ЛСР" and _is_exclude_doc(d))
+        ]
+    return filtered
+
+def _rule_allows_exclude_lsr(rule: dict) -> bool:
+    """Сметы на исключение (искл.) участвуют только в перекрестных проверках состава/итогов (CC-01..CC-06) и итогах CALC."""
+    code = str(rule.get("code") or "").upper()
+    group = str(rule.get("group") or "").lower()
+    name = str(rule.get("name") or "").lower()
+
+    # Перекрестные проверки состава и итогов (исключая сверку с ВОР CC-08 и КАЦ TC-*)
+    if code.startswith(("CC-01", "CC-02", "CC-03", "CC-04", "CC-05", "CC-06")):
+        return True
+
+    # Проверки итогов сметы и разделов (CALC-*)
+    if code.startswith("CALC-") and ("итог" in group or "итог" in name or "сводн" in group):
+        return True
+
+    return False
+
+def _is_vor_mandatory_rule(rule: dict) -> bool:
+    """Правила обязательного наличия ссылок на ВОР в ЛСР (отключаются при повторной проверке)."""
+    code = str(rule.get("code") or "").upper()
+    name = str(rule.get("name") or "").lower()
+    group = str(rule.get("group") or "").lower()
+    if code.startswith(("CC-01", "CC-02", "CC-03", "CC-04", "CC-05", "CC-06")):
+        return False
+    return (
+        "ведомост" in name
+        or "вор" in name
+        or "qtf" in name
+        or "ведомост" in group
+        or "объемов работ" in name
+        or "объемов работ" in group
+    )
 
 
 def run_package_audit(
@@ -263,10 +320,14 @@ def run_package_audit(
 ) -> List[AuditIssue]:
     import app.validators.rules  # noqa: F401
 
-    all_issues: List[AuditIssue] = []
+    all_issues: List[AuditIssue] = list()
     all_issues.extend(validate_package_xsd(raw_files))
 
-    context = {"is_reexamination": is_reexamination}
+    context = {
+        "is_reexamination": bool(is_reexamination),
+        "re_examination": bool(is_reexamination),
+        "reexamination": bool(is_reexamination),
+    }
     if selected_rules is None:
         rules_to_run = list(RULES_CATALOG.values())
     else:
@@ -274,9 +335,15 @@ def run_package_audit(
             RULES_CATALOG[code] for code in selected_rules if code in RULES_CATALOG
         ]
 
+    package_no_exclude = _filter_package_without_exclude(package)
+
     for rule in rules_to_run:
+        if is_reexamination and _is_vor_mandatory_rule(rule):
+            continue
+
+        target_pkg = package if _rule_allows_exclude_lsr(rule) else package_no_exclude
         try:
-            issues = rule["func"](package, context)
+            issues = rule["func"](target_pkg, context)
             if issues:
                 all_issues.extend(issues)
         except Exception as e:

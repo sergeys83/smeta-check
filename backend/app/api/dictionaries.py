@@ -300,6 +300,7 @@ def delete_split_form(source_id: int):
     fp = SPLIT_FORMS_DIR / fname
     if fp.exists():
         fp.unlink()
+    clear_split_caches()
     return {"status": "ok", "deleted": fname}
 
 

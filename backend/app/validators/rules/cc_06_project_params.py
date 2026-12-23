@@ -17,6 +17,21 @@ def _norm_text(val: Optional[str]) -> str:
     return s.strip()
 
 
+def _detect_kind(*parts: str) -> str:
+    raw = " ".join(str(p or "") for p in parts).lower()
+    if re.search(r"(?:^|[\s(._-])искл(?:[\s)._-]|$)", raw) or "исключ" in raw:
+        return "exclude"
+    if re.search(r"(?:^|[\s(._-])(?:доб|доп)(?:[\s)._-]|$)", raw) or "добавл" in raw:
+        return "add"
+    return "regular"
+
+
+def _doc_kind(doc: dict) -> str:
+    return doc.get("change_kind") or _detect_kind(
+        doc.get("full_num", ""), doc.get("filename", ""), doc.get("name", "")
+    )
+
+
 def _get_reference_construction_name(package: dict, ctx: dict) -> str:
     """Определяет эталонное наименование стройки (из контекста проекта, ССРСС или ОСР)."""
     if ctx.get("construction_name"):
@@ -29,32 +44,43 @@ def _get_reference_construction_name(package: dict, ctx: dict) -> str:
                 return name
     return ""
 
+
 def _get_reference_object_name(package: dict, ctx: dict, doc: dict) -> str:
-    """Определяет эталонное наименование объекта для конкретного документа."""
+    """Определяет эталонное наименование объекта для конкретного документа с учётом контуров доб./искл."""
     if ctx.get("object_name"):
         return str(ctx["object_name"]).strip()
 
     doc_type = str(doc.get("doc_type") or "").strip()
     short_num = str(doc.get("short_num") or "").strip()
+    kind = _doc_kind(doc)
 
-    # 1. Для ЛСР — сверяем строго с соответствующей по шифру (XX-XX) ОСР; если ОСР нет — не сверяем
     if doc_type == "ЛСР":
         parts = short_num.split("-")
         if len(parts) >= 2:
             osr_num = f"{parts[0]}-{parts[1]}"
-            for osr in package.get("ОСР", []):
-                if str(osr.get("short_num") or "").strip() == osr_num:
+            same_kind_osr = [
+                osr for osr in package.get("ОСР", [])
+                if str(osr.get("short_num") or "").strip() == osr_num and _doc_kind(osr) == kind
+            ]
+            for osr in same_kind_osr:
+                if (osr.get("object_name") or "").strip():
                     return (osr.get("object_name") or "").strip()
+            if kind == "regular":
+                for osr in package.get("ОСР", []):
+                    if str(osr.get("short_num") or "").strip() == osr_num:
+                        return (osr.get("object_name") or "").strip()
         return ""
 
-    # 2. Для ОСР — сверяем строго с ССРСС (по позиции ОСР в ССРСС или шапке ССРСС); если ССРСС нет — не сверяем
     if doc_type == "ОСР":
         ssrss_list = package.get("ССРСС", [])
         if not ssrss_list:
             return ""
         for ssr in ssrss_list:
             for item in ssr.get("items", []):
-                if str(item.get("short_num") or "").strip() == short_num:
+                item_kind = item.get("change_kind") or _detect_kind(
+                    item.get("reason", ""), item.get("link_file", ""), item.get("name", "")
+                )
+                if str(item.get("short_num") or "").strip() == short_num and item_kind == kind:
                     item_name = str(item.get("name") or "").strip()
                     if item_name:
                         return item_name
@@ -63,7 +89,6 @@ def _get_reference_object_name(package: dict, ctx: dict, doc: dict) -> str:
                 return ssr_obj
         return ""
 
-    # 3. Для КАЦ и ПЗ сметная — сверяем с соответствующей ОСР, ССРСС или ПЗ сметная
     parts = short_num.split("-")
     if len(parts) >= 2:
         osr_num = f"{parts[0]}-{parts[1]}"

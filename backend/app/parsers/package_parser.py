@@ -731,12 +731,13 @@ def _rim_final_coef_formulas(item: etree._Element) -> list[str]:
             out.append(f"{label} = {shown}")
     return out
 
-
 def _parse_lsr_item(
     item: etree._Element,
     idx: int,
     sec_num: str = "",
     sec_name: str = "",
+    method: str = "БИМ",
+    parent_work_qty: float = 0.0,
 ) -> dict | None:
     """Разбирает одну позицию <Item> ЛСР (расценку или отдельную ресурсную позицию)."""
     cost = item.find("Cost")
@@ -758,6 +759,7 @@ def _parse_lsr_item(
     industry = _txt(item, "./*[local-name()='Industry']")
     indices_list, indices_map = _extract_item_indices(item)
     single_index = indices_map.get("single", 0.0) or _flt(_txt(item, "./*[local-name()='Index']"))
+    amendments = _flt(_txt(item, "./*[local-name()='Amendments']"))
 
     base_node = _find_first(item, "./*[local-name()='Totals']/*[local-name()='Base']")
     cur_node = _find_first(item, "./*[local-name()='Totals']/*[local-name()='Current']")
@@ -814,6 +816,7 @@ def _parse_lsr_item(
             }
 
         sub_resources = []
+        machinist_surcharges = []
         res_nodes = (
             cost.xpath("./*[local-name()='ResourcesInternal']/*")
             + cost.xpath("./*[local-name()='Resources']/*")
@@ -844,6 +847,17 @@ def _parse_lsr_item(
             is_unacc = parent_tag == "Resources"
             is_refined_override = is_unacc and grandparent_tag == "Item"
             sr_coeff_price, sr_coeff_qty = _extract_res_coeffs(sub_res)
+            sr_total_base = _flt(_txt(sub_res, "./*[local-name()='PriceTotalBase']"))
+            sr_total_cur = _flt(_txt(sub_res, "./*[local-name()='PriceTotalCur']"))
+
+            if str(method).upper() == "БИМ" and is_refined_override and sr_tag == "Machine":
+                machinist_surcharges.append({
+                    "name": _txt(sub_res, "./*[local-name()='Name']"),
+                    "coeff": sr_coeff_price if sr_coeff_price != 1.0 else 0.0,
+                    "total_base": sr_total_base,
+                    "total_cur": sr_total_cur,
+                    "total": sr_total_cur or sr_total_base,
+                })
 
             machinist_info = None
             if sr_tag == "Machine":
@@ -877,8 +891,8 @@ def _parse_lsr_item(
                 "coeff_val": sr_coeff_price,
                 "coeff_price": sr_coeff_price,
                 "coeff_qty": sr_coeff_qty,
-                "total_base": _flt(_txt(sub_res, "./*[local-name()='PriceTotalBase']")),
-                "total_cur": _flt(_txt(sub_res, "./*[local-name()='PriceTotalCur']")),
+                "total_base": sr_total_base,
+                "total_cur": sr_total_cur,
                 "index": _flt(
                     _txt(sub_res, "./*[local-name()='Index']/*[local-name()='Value']/*[local-name()='IndexValue']")
                     or _txt(sub_res, "./*[local-name()='Index']/*[local-name()='Value']/*[local-name()='Final']")
@@ -891,10 +905,7 @@ def _parse_lsr_item(
                 "linked_item_num": _txt(sub_res, "./*[local-name()='LinkResource']/*[local-name()='Num']"),
                 "transport_base": round(sr_trans_base, 2),
                 "transport_cur": round(sr_trans_cur, 2),
-
             })
-
-
 
         pu_base = _find_first(per_unit, "./*[local-name()='Base']") or per_unit
         pu_nat = _find_first(per_unit, "./*[local-name()='Natural']") or per_unit
@@ -904,9 +915,16 @@ def _parse_lsr_item(
 
         qty_val = _flt(_txt(cost, "./*[local-name()='QuantityTotal']") or _txt(cost, "./*[local-name()='Quantity']"))
         unit_zt_val = _flt(_txt(pu_nat, "./*[local-name()='LaborCosts']"))
-        unit_ztm_val = _flt(_txt(pu_nat, "./*[local-name()='MachinistLaborCosts']") or _txt(pu_nat, "./*[local-name()='MachinistsLaborCosts']"))
+        unit_ztm_val = _flt(
+            _txt(pu_nat, "./*[local-name()='MachinistLaborCosts']")
+            or _txt(pu_nat, "./*[local-name()='MachinistsLaborCosts']")
+        )
         zt_val = _flt(_txt(totals_nat, "./*[local-name()='LaborCosts']")) or round(unit_zt_val * qty_val, 4)
         ztm_val = _flt(_txt(totals_nat, "./*[local-name()='MachinistLaborCosts']")) or round(unit_ztm_val * qty_val, 4)
+  
+  #Добавлены проценты по ПНР под нагрузкой / вхолотую  
+        idle_percent = _flt(_txt(item, "./*[local-name()='IdlePercent']"))
+        load_percent = _flt(_txt(item, "./*[local-name()='LoadPercent']"))
 
         return {
             "num": _txt(cost, "./*[local-name()='Num']", str(idx)),
@@ -924,7 +942,10 @@ def _parse_lsr_item(
             "final_coef_formulas": _rim_final_coef_formulas(item),
             "unit_pz": _flt(_txt(pu_base, "./*[local-name()='Direct']")),
             "unit_ot": _flt(_txt(pu_base, "./*[local-name()='WorkersSalary']")),
-            "unit_otm": _flt(_txt(pu_base, "./*[local-name()='MachinistSalary']") or _txt(pu_base, "./*[local-name()='MachinistsSalary']")),
+            "unit_otm": _flt(
+                _txt(pu_base, "./*[local-name()='MachinistSalary']")
+                or _txt(pu_base, "./*[local-name()='MachinistsSalary']")
+            ),
             "unit_em": _flt(_txt(pu_base, "./*[local-name()='Machines']")),
             "unit_mat": _flt(_txt(pu_base, "./*[local-name()='Materials']")),
             "unit_zt": unit_zt_val,
@@ -935,12 +956,19 @@ def _parse_lsr_item(
             "direct_cur": _flt(_txt(totals_cur, "./*[local-name()='Direct']")),
             "ot_base": _flt(_txt(totals_base, "./*[local-name()='WorkersSalary']")),
             "ot_cur": _flt(_txt(totals_cur, "./*[local-name()='WorkersSalary']")),
-            "otm_base": _flt(_txt(totals_base, "./*[local-name()='MachinistSalary']") or _txt(totals_base, "./*[local-name()='SalaryMach']")),
-            "otm_cur": _flt(_txt(totals_cur, "./*[local-name()='MachinistSalary']") or _txt(totals_cur, "./*[local-name()='SalaryMach']")),
+            "otm_base": _flt(
+                _txt(totals_base, "./*[local-name()='MachinistSalary']")
+                or _txt(totals_base, "./*[local-name()='SalaryMach']")
+            ),
+            "otm_cur": _flt(
+                _txt(totals_cur, "./*[local-name()='MachinistSalary']")
+                or _txt(totals_cur, "./*[local-name()='SalaryMach']")
+            ),
             "em_base": _flt(_txt(totals_base, "./*[local-name()='Machines']")),
             "em_cur": _flt(_txt(totals_cur, "./*[local-name()='Machines']")),
             "mat_base": _flt(_txt(totals_base, "./*[local-name()='Materials']")),
             "mat_cur": _flt(_txt(totals_cur, "./*[local-name()='Materials']")),
+            "amendments": amendments,
             "total_base": total_base,
             "total_cur": total_cur,
             "indices": indices_list,
@@ -954,10 +982,13 @@ def _parse_lsr_item(
             "vor_links": vor_links,
             "has_unlinked_refined": has_unlinked_refined,
             "is_work": True,
+            "machinist_surcharges": machinist_surcharges,
             "resources": sub_resources,
+            "idle_percent": idle_percent,
+            "load_percent": load_percent,
+
         }
 
-   
     res_node = None
     res_tag = ""
     for t in ("Material", "Equipment", "Machine", "Transport", "Other"):
@@ -986,7 +1017,7 @@ def _parse_lsr_item(
         or _txt(res_node, "./*[local-name()='Consumption']")
         or _txt(res_node, "./*[local-name()='Quantity']")
     )
-  
+
     price_base_unit = _flt(_txt(res_node, "./*[local-name()='PricePerUnitBase']"))
     price_cur_unit = _flt(_txt(res_node, "./*[local-name()='PricePerUnitCur']"))
 
@@ -1040,7 +1071,6 @@ def _parse_lsr_item(
             "coeff_qty": m_coeff_qty,
         }
 
-
     res_coeff_price, res_coeff_qty = _extract_res_coeffs(res_node, item)
 
     id_res_link = (
@@ -1060,6 +1090,7 @@ def _parse_lsr_item(
         "code": r_full,
         "name": _txt(res_node, "./*[local-name()='Name']"),
         "unit": _txt(res_node, "./*[local-name()='Unit']"),
+        "work_qty": parent_work_qty if id_res_link else 0.0,
         "qty": qty,
         "qty_per_unit": qty_per_unit,
         "price_base_unit": price_base_unit,
@@ -2012,6 +2043,7 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
         items = []
         sections = []
         global_idx = 0
+        last_work_qty = 0.0
 
         sec_nodes = root.xpath(".//*[local-name()='Section']")
         if sec_nodes:
@@ -2020,11 +2052,21 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
                 sec_name = _txt(sec_node, "./*[local-name()='Name']", f"Раздел {sec_num}")
                 sec_totals = _extract_section_totals(sec_node)
                 sec_items = []
+                last_work_qty = 0.0
 
                 for item_el in sec_node.xpath("./*[local-name()='Items']/*[local-name()='Item']"):
                     global_idx += 1
-                    parsed_it = _parse_lsr_item(item_el, global_idx, sec_num=sec_num, sec_name=sec_name)
+                    parsed_it = _parse_lsr_item(
+                        item_el,
+                        global_idx,
+                        sec_num=sec_num,
+                        sec_name=sec_name,
+                        method=method,
+                        parent_work_qty=last_work_qty,
+                    )
                     if parsed_it is not None:
+                        if parsed_it.get("is_work"):
+                            last_work_qty = _flt(str(parsed_it.get("qty") or 0.0))
                         items.append(parsed_it)
                         sec_items.append(parsed_it)
 
@@ -2040,9 +2082,17 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
             for idx, item_el in enumerate(
                 root.xpath(".//*[local-name()='Items']/*[local-name()='Item']"), start=1
             ):
-                parsed_it = _parse_lsr_item(item_el, idx)
+                parsed_it = _parse_lsr_item(
+                    item_el,
+                    idx,
+                    method=method,
+                    parent_work_qty=last_work_qty,
+                )
                 if parsed_it is not None:
+                    if parsed_it.get("is_work"):
+                        last_work_qty = _flt(str(parsed_it.get("qty") or 0.0))
                     items.append(parsed_it)
+
 
         export_dt = _txt(root, "./*[local-name()='ExportDateTime']")
         smeta_date = (

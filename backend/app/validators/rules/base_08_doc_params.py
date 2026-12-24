@@ -366,6 +366,95 @@ def base_08_06_equipment_industry_branch(package: dict, ctx: dict) -> List[Audit
             )
     return issues
 
+
+@register_rule(
+    code="BASE-08-07",
+    name="Проверка наличия ссылок для уточненных ресурсов в ЛСР",
+    stage=STAGE,
+    group=GROUP,
+)
+def base_08_07_refined_resources_links(package: dict, ctx: dict) -> List[AuditIssue]:
+    issues: List[AuditIssue] = []
+    for lsr in package.get("ЛСР", []):
+        fn = lsr.get("filename", "")
+        lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
+
+        for item in lsr.get("items", []):
+            if not item.get("is_work", True):
+                continue
+
+            pos = str(item.get("num", ""))
+            code = str(item.get("code") or "").strip()
+            resources = item.get("resources") or []
+
+            unacc_ids = {
+                str(r.get("id_resource") or "").strip()
+                for r in resources
+                if r.get("is_unaccounted")
+                and not r.get("is_refined_override")
+                and str(r.get("id_resource") or "").strip()
+            }
+
+            for res in resources:
+                if not res.get("is_refined_override"):
+                    continue
+
+                # По XSD БИМ 3.01 и РИМ 3.01 в <Cost><Resources> бывают только материалы/оборудование,
+                # поэтому для Machine (в т.ч. доплата ОТМ в БИМ) и Transport ссылка IDResourceLink не требуется
+                if str(res.get("res_type") or "") not in ("Material", "Equipment"):
+                    continue
+
+                r_code = str(res.get("code") or "").strip()
+                r_code_u = r_code.upper()
+                # В РИМ 3.01 вспомогательные материалы по п. 75 (421/пр_2020_п.75_пп.а/б)
+                # и ресурсы КА (ТЦ_) не требуют обязательного IDResourceLink на слот расценки
+                if not r_code or r_code_u.startswith(("ТЦ_", "КА_", "421/ПР")):
+                    continue
+
+                link_id = str(res.get("id_resource_link") or "").strip()
+                if not link_id:
+                    issues.append(
+                        AuditIssue(
+                            rule_code="BASE-08-07",
+                            stage=STAGE,
+                            group=GROUP,
+                            filename=fn,
+                            doc_type="ЛСР",
+                            smeta_num=lsr_num,
+                            position=pos,
+                            check_name="Проверка наличия ссылок для уточненных ресурсов в ЛСР",
+                            description=(
+                                f"Для уточненного ресурса «{r_code}» в позиции {pos} ({code}) ЛСР ({lsr_num}) "
+                                f"не указана ссылка на неучтенный ресурс норматива (<LinkResource>/<IDResourceLink>)."
+                            ),
+                            expected="Заполненный идентификатор <IDResourceLink>",
+                            actual="Ссылка на неучтенный ресурс отсутствует",
+                            severity="Замечание",
+                        )
+                    )
+                elif unacc_ids and link_id not in unacc_ids:
+                    issues.append(
+                        AuditIssue(
+                            rule_code="BASE-08-07",
+                            stage=STAGE,
+                            group=GROUP,
+                            filename=fn,
+                            doc_type="ЛСР",
+                            smeta_num=lsr_num,
+                            position=pos,
+                            check_name="Проверка наличия ссылок для уточненных ресурсов в ЛСР",
+                            description=(
+                                f"Уточненный ресурс «{r_code}» в позиции {pos} ({code}) ЛСР ({lsr_num}) "
+                                f"ссылается на несуществующий IDResource={link_id} в составе расценки."
+                            ),
+                            expected=f"Один из IDResource расценки: {', '.join(sorted(unacc_ids))}",
+                            actual=f"IDResourceLink = {link_id}",
+                            severity="Ошибка",
+                        )
+                    )
+    return issues
+
+
 @register_rule(
     code="BASE-08-08",
     name="Проверка наличия ссылок на открытую позицию норматива ЛСР",
@@ -404,12 +493,14 @@ def base_08_08_open_position_links(package: dict, ctx: dict) -> List[AuditIssue]
             for res in resources:
                 if res.get("is_refined_override") or not res.get("is_unaccounted"):
                     continue
+                r_code = str(res.get("code") or "").strip()
+                if not r_code or r_code in ("999-9899", "999-9900"):
+                    continue
 
                 raw_qty = str(res.get("qty_per_unit") if res.get("qty_per_unit") is not None else res.get("norm_qty") or "").strip().upper()
                 if not raw_qty or raw_qty == "П" or _flt(raw_qty) <= 0.0:
                     continue
 
-                r_code = str(res.get("code") or "").strip()
                 id_res = str(res.get("id_resource") or "").strip()
                 linked_pos = str(res.get("linked_item_num") or res.get("link_num") or "").strip()
 
@@ -819,6 +910,13 @@ def base_08_15_acceptance_act_date_period(package: dict, ctx: dict) -> List[Audi
     stage=STAGE,
     group=GROUP,
 )
+
+@register_rule(
+    code="BASE-08-16",
+    name="Проверка соответствия кода группы уточняющего и неучтенного ресурса",
+    stage=STAGE,
+    group=GROUP,
+)
 def base_08_16_refined_and_unaccounted_group_code(package: dict, ctx: dict) -> List[AuditIssue]:
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
@@ -832,8 +930,56 @@ def base_08_16_refined_and_unaccounted_group_code(package: dict, ctx: dict) -> L
                 continue
             pos = str(item.get("num", ""))
             code = str(item.get("code") or "").strip()
+            resources = item.get("resources") or []
 
-            for res in item.get("resources") or []:
+            # Карта неучтённых ресурсов расценки по IDResource (<Cost>/<Resources>)
+            unacc_by_id: Dict[str, dict] = {
+                str(r.get("id_resource") or "").strip(): r
+                for r in resources
+                if r.get("is_unaccounted")
+                and not r.get("is_refined_override")
+                and str(r.get("id_resource") or "").strip()
+            }
+
+            # 1. Проверка внутрипозиционных уточняющих ресурсов (<Item>/<Resources> -> IDResourceLink)
+            for res in resources:
+                if not res.get("is_refined_override"):
+                    continue
+                link_id = str(res.get("id_resource_link") or "").strip()
+                if not link_id or link_id not in unacc_by_id:
+                    continue
+
+                unacc_res = unacc_by_id[link_id]
+                unacc_group = _extract_ksr_group(str(unacc_res.get("code") or ""))
+                refined_code = str(res.get("code") or "").strip()
+                refined_group = _extract_ksr_group(refined_code)
+
+                if unacc_group and refined_group and refined_group != unacc_group:
+                    issues.append(
+                        AuditIssue(
+                            rule_code="BASE-08-16",
+                            stage=STAGE,
+                            group=GROUP,
+                            filename=fn,
+                            doc_type="ЛСР",
+                            smeta_num=lsr_num,
+                            position=pos,
+                            check_name="Проверка соответствия кода группы уточняющего и неучтенного ресурса",
+                            description=(
+                                f"В позиции {pos} ({code}) ЛСР ({lsr_num}) код группы КСР неучтенного ресурса "
+                                f"«{unacc_group}» не совпадает с кодом группы КСР уточняющего ресурса "
+                                f"«{refined_group}» ({refined_code})."
+                            ),
+                            expected=f"Группа КСР {unacc_group}",
+                            actual=f"Группа КСР {refined_group} ({refined_code})",
+                            severity="Ошибка",
+                        )
+                    )
+
+            # 2. Проверка связки по номеру отдельной позиции (linked_item_num)
+            for res in resources:
+                if res.get("is_refined_override") or not res.get("is_unaccounted"):
+                    continue
                 r_code = str(res.get("code") or "").strip()
                 unacc_group = _extract_ksr_group(r_code)
                 linked_num = str(res.get("linked_item_num") or res.get("link_num") or "").strip()
@@ -866,7 +1012,6 @@ def base_08_16_refined_and_unaccounted_group_code(package: dict, ctx: dict) -> L
                         )
                     )
     return issues
-
 
 @register_rule(
     code="BASE-08-17",

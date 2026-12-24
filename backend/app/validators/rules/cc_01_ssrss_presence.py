@@ -36,13 +36,12 @@ def _item_key(item: dict) -> Tuple[str, str]:
     )
     return (s_num, kind)
 
-
 @register_rule(code="CC-01-01", name="Проверка наличия ЛСР в ОСР / ССРСС", stage=STAGE, group=GROUP)
 def check_lsr_in_osr_or_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
     """Проверяет, что каждый загруженный ЛСР указан хотя бы в одном ОСР или ССРСС."""
     issues: List[AuditIssue] = list()
     ssrss_list = package.get("ССРСС", list())
-    osr_list = package.get("ЛСР_ОСР_ИГНОР", package.get("ОСР", list()))
+    osr_list = package.get("ОСР", list())
     if not ssrss_list and not osr_list:
         return issues
 
@@ -60,12 +59,22 @@ def check_lsr_in_osr_or_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
             if item.get("reason"):
                 mentioned_nums.add(_norm_num(item["reason"]))
 
+    loaded_osr_prefs = {_norm_num(o.get("short_num", "")) for o in osr_list if o.get("short_num")}
+
     for lsr in package.get("ЛСР", list()):
         s_num, kind = _doc_key(lsr)
         f_num = lsr.get("full_num", "")
         if not s_num:
             continue
-        matched = (s_num, kind) in mentioned_keys or (kind == "regular" and s_num in mentioned_nums)
+        if not ssrss_list:
+            parent_osr = "-".join(s_num.split("-")[:2]) if re.match(r"^\d{2}-\d{2}-\d{2}", s_num) else s_num
+            if parent_osr not in loaded_osr_prefs:
+                continue
+        matched = (
+            (s_num, kind) in mentioned_keys
+            or (s_num, "regular") in mentioned_keys
+            or (kind == "regular" and s_num in mentioned_nums)
+        )
         if not matched:
             issues.append(AuditIssue(
                 rule_code="CC-01-01",
@@ -80,6 +89,8 @@ def check_lsr_in_osr_or_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
                 severity="Ошибка",
             ))
     return issues
+
+
 @register_rule(code="CC-01-02", name="Проверка наличия ЛСР, указанных в ССРСС", stage=STAGE, group=GROUP)
 def check_ssrss_lsr_files_exist(package: dict, ctx: dict) -> List[AuditIssue]:
     """Проверяет, что все ЛСР, перечисленные в ССРСС, присутствуют в загруженном пакете файлов."""

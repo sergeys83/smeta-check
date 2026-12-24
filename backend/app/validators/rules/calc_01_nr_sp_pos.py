@@ -22,6 +22,7 @@ def _extract_nr_sp(item: dict) -> Tuple[Optional[dict], Optional[dict]]:
 
     if nr is None and any(k in item for k in ("nr_rate", "nr_base", "nr_cur")):
         nr = {
+            "target": item.get("nr_target") or "ФОТ",
             "rate": item.get("nr_rate"),
             "value_base": item.get("nr_base"),
             "value_cur": item.get("nr_cur"),
@@ -29,6 +30,7 @@ def _extract_nr_sp(item: dict) -> Tuple[Optional[dict], Optional[dict]]:
 
     if sp is None and any(k in item for k in ("sp_rate", "sp_base", "sp_cur")):
         sp = {
+            "target": item.get("sp_target") or "ФОТ",
             "rate": item.get("sp_rate"),
             "value_base": item.get("sp_base"),
             "value_cur": item.get("sp_cur"),
@@ -37,8 +39,46 @@ def _extract_nr_sp(item: dict) -> Tuple[Optional[dict], Optional[dict]]:
     return nr, sp
 
 
-def _calc_expected_amount(fot: float, rate_percent: float) -> float:
-    return round(fot * (rate_percent / 100.0), 2)
+def _item_surcharge_totals(item: dict) -> Tuple[float, float]:
+    sc_base = 0.0
+    sc_cur = 0.0
+    for sc in item.get("machinist_surcharges") or []:
+        if isinstance(sc, dict):
+            sc_base += _flt(sc.get("total_base"))
+            sc_cur += _flt(sc.get("total_cur") or sc.get("total"))
+    return sc_base, sc_cur
+
+
+def _resolve_base_amount(item: dict, target: str, level: str, nr_val: float = 0.0) -> Tuple[float, str]:
+    """
+    Вычисляет базу начисления НР/СП по <Target> из XSD БИМ 3.01 и РИМ 3.01:
+    'ФОТ' (по умолчанию), 'ОТ', 'ОТМ', 'ПЗ', 'ПЗ+НР'.
+    """
+    t = str(target or "ФОТ").strip().upper()
+    sc_b, sc_c = _item_surcharge_totals(item)
+
+    if level == "base":
+        ot = _flt(item.get("ot_base"))
+        otm = _flt(item.get("otm_base")) + sc_b
+        pz = _flt(item.get("direct_base")) or (ot + _flt(item.get("otm_base")) + _flt(item.get("em_base")) + _flt(item.get("mat_base")))
+    else:
+        ot = _flt(item.get("ot_cur"))
+        otm = _flt(item.get("otm_cur")) + sc_c
+        pz = _flt(item.get("direct_cur")) or (ot + _flt(item.get("otm_cur")) + _flt(item.get("em_cur")) + _flt(item.get("mat_cur")))
+
+    if t == "ОТ":
+        return ot, "ОТ"
+    if t == "ОТМ":
+        return otm, "ОТМ"
+    if t == "ПЗ":
+        return pz, "ПЗ"
+    if t == "ПЗ+НР":
+        return pz + nr_val, "ПЗ+НР"
+    return ot + otm, "ФОТ"
+
+
+def _calc_expected_amount(base_val: float, rate_percent: float) -> float:
+    return round(base_val * (rate_percent / 100.0), 2)
 
 
 @register_rule(
@@ -48,12 +88,11 @@ def _calc_expected_amount(fot: float, rate_percent: float) -> float:
     group=GROUP,
 )
 def calc_01_01_nr_base_amount(package: dict, ctx: dict) -> List[AuditIssue]:
-    """
-    Проверяет расчет накладных расходов в базисном уровне цен:
-    НР_баз = (ОТ_баз + ОТМ_баз) * (Норматив_НР_% / 100).
-    """
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
+        if str(lsr.get("method") or "").upper() == "РИМ":
+            continue
+
         fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
 
@@ -67,12 +106,12 @@ def calc_01_01_nr_base_amount(package: dict, ctx: dict) -> List[AuditIssue]:
 
             rate = _flt(nr.get("rate"))
             actual_base = _flt(nr.get("value_base"))
-            fot_base = _flt(item.get("ot_base")) + _flt(item.get("otm_base"))
+            base_val, base_lbl = _resolve_base_amount(item, nr.get("target"), "base")
 
-            if rate <= 0 or (fot_base == 0.0 and actual_base == 0.0):
+            if rate <= 0 or (base_val == 0.0 and actual_base == 0.0):
                 continue
 
-            expected_base = _calc_expected_amount(fot_base, rate)
+            expected_base = _calc_expected_amount(base_val, rate)
             if abs(actual_base - expected_base) > RUB_TOLERANCE:
                 pos = str(item.get("num", ""))
                 code = str(item.get("code") or "").strip()
@@ -89,7 +128,7 @@ def calc_01_01_nr_base_amount(package: dict, ctx: dict) -> List[AuditIssue]:
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) величина накладных расходов "
                             f"в базисном уровне цен ({actual_base:.2f} руб.) не соответствует произведению "
-                            f"ФОТ ({fot_base:.2f} руб.) и норматива НР ({rate:g}%)."
+                            f"{base_lbl} ({base_val:.2f} руб.) и норматива НР ({rate:g}%)."
                         ),
                         expected=f"{expected_base:.2f} руб.",
                         actual=f"{actual_base:.2f} руб.",
@@ -106,10 +145,6 @@ def calc_01_01_nr_base_amount(package: dict, ctx: dict) -> List[AuditIssue]:
     group=GROUP,
 )
 def calc_01_02_nr_current_amount(package: dict, ctx: dict) -> List[AuditIssue]:
-    """
-    Проверяет расчет накладных расходов в текущем уровне цен:
-    НР_тек = (ОТ_тек + ОТМ_тек) * (Норматив_НР_% / 100).
-    """
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
         fn = lsr.get("filename", "")
@@ -125,12 +160,12 @@ def calc_01_02_nr_current_amount(package: dict, ctx: dict) -> List[AuditIssue]:
 
             rate = _flt(nr.get("rate"))
             actual_cur = _flt(nr.get("value_cur"))
-            fot_cur = _flt(item.get("ot_cur")) + _flt(item.get("otm_cur"))
+            base_val, base_lbl = _resolve_base_amount(item, nr.get("target"), "cur")
 
-            if rate <= 0 or (fot_cur == 0.0 and actual_cur == 0.0):
+            if rate <= 0 or actual_cur == 0.0 or base_val == 0.0:
                 continue
 
-            expected_cur = _calc_expected_amount(fot_cur, rate)
+            expected_cur = _calc_expected_amount(base_val, rate)
             if abs(actual_cur - expected_cur) > RUB_TOLERANCE:
                 pos = str(item.get("num", ""))
                 code = str(item.get("code") or "").strip()
@@ -147,7 +182,7 @@ def calc_01_02_nr_current_amount(package: dict, ctx: dict) -> List[AuditIssue]:
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) величина накладных расходов "
                             f"в текущем уровне цен ({actual_cur:.2f} руб.) не соответствует произведению "
-                            f"текущего ФОТ ({fot_cur:.2f} руб.) и норматива НР ({rate:g}%)."
+                            f"текущего {base_lbl} ({base_val:.2f} руб.) и норматива НР ({rate:g}%)."
                         ),
                         expected=f"{expected_cur:.2f} руб.",
                         actual=f"{actual_cur:.2f} руб.",
@@ -164,10 +199,6 @@ def calc_01_02_nr_current_amount(package: dict, ctx: dict) -> List[AuditIssue]:
     group=GROUP,
 )
 def calc_01_03_nr_sp_from_otm(package: dict, ctx: dict) -> List[AuditIssue]:
-    """
-    Проверяет учет оплаты труда машинистов (ОТМ) в базе начисления НР и СП
-    согласно Методикам Минстроя № 812/пр и № 774/пр (ФОТ = ОТ + ОТМ).
-    """
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
         fn = lsr.get("filename", "")
@@ -178,20 +209,19 @@ def calc_01_03_nr_sp_from_otm(package: dict, ctx: dict) -> List[AuditIssue]:
                 continue
 
             nr, sp = _extract_nr_sp(item)
+            sc_b, sc_c = _item_surcharge_totals(item)
             ot_base = _flt(item.get("ot_base"))
-            otm_base = _flt(item.get("otm_base"))
+            otm_base = _flt(item.get("otm_base")) + sc_b
             ot_cur = _flt(item.get("ot_cur"))
-            otm_cur = _flt(item.get("otm_cur"))
+            otm_cur = _flt(item.get("otm_cur")) + sc_c
 
-            # Проверка актуальна только для позиций, где есть ненулевая оплата труда машинистов
             if otm_base <= 0 and otm_cur <= 0:
                 continue
 
             pos = str(item.get("num", ""))
             code = str(item.get("code") or "").strip()
 
-            # 1. Проверка НР от ОТМ (в текущем, либо при отсутствии — в базисном уровне цен)
-            if nr:
+            if nr and str(nr.get("target") or "ФОТ").strip().upper() == "ФОТ":
                 nr_rate = _flt(nr.get("rate"))
                 if nr_rate > 0:
                     if otm_cur > 0 and _flt(nr.get("value_cur")) > 0:
@@ -243,8 +273,7 @@ def calc_01_03_nr_sp_from_otm(package: dict, ctx: dict) -> List[AuditIssue]:
                                 )
                             )
 
-            # 2. Проверка СП от ОТМ
-            if sp:
+            if sp and str(sp.get("target") or "ФОТ").strip().upper() == "ФОТ":
                 sp_rate = _flt(sp.get("rate"))
                 if sp_rate > 0:
                     if otm_cur > 0 and _flt(sp.get("value_cur")) > 0:
@@ -305,31 +334,31 @@ def calc_01_03_nr_sp_from_otm(package: dict, ctx: dict) -> List[AuditIssue]:
     group=GROUP,
 )
 def calc_01_04_sp_base_amount(package: dict, ctx: dict) -> List[AuditIssue]:
-    """
-    Проверяет расчет сметной прибыли в базисном уровне цен:
-    СП_баз = (ОТ_баз + ОТМ_баз) * (Норматив_СП_% / 100).
-    """
-    issues: List[AuditIssue] = []
-    for lsr in package.get("ЛСР", []):
+    issues: List[AuditIssue] = list()
+    for lsr in package.get("ЛСР", list()):
+        if str(lsr.get("method") or "").upper() == "РИМ":
+            continue
+
         fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
 
-        for item in lsr.get("items", []):
+        for item in lsr.get("items", list()):
             if not item.get("is_work", True):
                 continue
 
-            _, sp = _extract_nr_sp(item)
+            nr, sp = _extract_nr_sp(item)
             if not sp:
                 continue
 
             rate = _flt(sp.get("rate"))
             actual_base = _flt(sp.get("value_base"))
-            fot_base = _flt(item.get("ot_base")) + _flt(item.get("otm_base"))
+            nr_b = _flt(nr.get("value_base")) if nr else 0.0
+            base_val, base_lbl = _resolve_base_amount(item, sp.get("target"), "base", nr_val=nr_b)
 
-            if rate <= 0 or (fot_base == 0.0 and actual_base == 0.0):
+            if rate <= 0 or (base_val == 0.0 and actual_base == 0.0):
                 continue
 
-            expected_base = _calc_expected_amount(fot_base, rate)
+            expected_base = _calc_expected_amount(base_val, rate)
             if abs(actual_base - expected_base) > RUB_TOLERANCE:
                 pos = str(item.get("num", ""))
                 code = str(item.get("code") or "").strip()
@@ -346,7 +375,7 @@ def calc_01_04_sp_base_amount(package: dict, ctx: dict) -> List[AuditIssue]:
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) величина сметной прибыли "
                             f"в базисном уровне цен ({actual_base:.2f} руб.) не соответствует произведению "
-                            f"ФОТ ({fot_base:.2f} руб.) и норматива СП ({rate:g}%)."
+                            f"{base_lbl} ({base_val:.2f} руб.) и норматива СП ({rate:g}%)."
                         ),
                         expected=f"{expected_base:.2f} руб.",
                         actual=f"{actual_base:.2f} руб.",
@@ -363,31 +392,28 @@ def calc_01_04_sp_base_amount(package: dict, ctx: dict) -> List[AuditIssue]:
     group=GROUP,
 )
 def calc_01_05_sp_current_amount(package: dict, ctx: dict) -> List[AuditIssue]:
-    """
-    Проверяет расчет сметной прибыли в текущем уровне цен:
-    СП_тек = (ОТ_тек + ОТМ_тек) * (Норматив_СП_% / 100).
-    """
-    issues: List[AuditIssue] = []
-    for lsr in package.get("ЛСР", []):
+    issues: List[AuditIssue] = list()
+    for lsr in package.get("ЛСР", list()):
         fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
 
-        for item in lsr.get("items", []):
+        for item in lsr.get("items", list()):
             if not item.get("is_work", True):
                 continue
 
-            _, sp = _extract_nr_sp(item)
+            nr, sp = _extract_nr_sp(item)
             if not sp:
                 continue
 
             rate = _flt(sp.get("rate"))
             actual_cur = _flt(sp.get("value_cur"))
-            fot_cur = _flt(item.get("ot_cur")) + _flt(item.get("otm_cur"))
+            nr_c = _flt(nr.get("value_cur")) if nr else 0.0
+            base_val, base_lbl = _resolve_base_amount(item, sp.get("target"), "cur", nr_val=nr_c)
 
-            if rate <= 0 or (fot_cur == 0.0 and actual_cur == 0.0):
+            if rate <= 0 or actual_cur == 0.0 or base_val == 0.0:
                 continue
 
-            expected_cur = _calc_expected_amount(fot_cur, rate)
+            expected_cur = _calc_expected_amount(base_val, rate)
             if abs(actual_cur - expected_cur) > RUB_TOLERANCE:
                 pos = str(item.get("num", ""))
                 code = str(item.get("code") or "").strip()
@@ -404,7 +430,7 @@ def calc_01_05_sp_current_amount(package: dict, ctx: dict) -> List[AuditIssue]:
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) величина сметной прибыли "
                             f"в текущем уровне цен ({actual_cur:.2f} руб.) не соответствует произведению "
-                            f"текущего ФОТ ({fot_cur:.2f} руб.) и норматива СП ({rate:g}%)."
+                            f"текущего {base_lbl} ({base_val:.2f} руб.) и норматива СП ({rate:g}%)."
                         ),
                         expected=f"{expected_cur:.2f} руб.",
                         actual=f"{actual_cur:.2f} руб.",

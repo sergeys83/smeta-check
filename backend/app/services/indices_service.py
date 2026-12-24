@@ -351,9 +351,11 @@ def _sync_split_forms_dir_if_changed() -> None:
     if not SPLIT_FORMS_DIR.exists():
         return
     try:
-        cur_mtime = SPLIT_FORMS_DIR.stat().st_mtime
+        files_sig = sum(p.stat().st_mtime for p in SPLIT_FORMS_DIR.iterdir() if p.is_file())
+        cur_mtime = SPLIT_FORMS_DIR.stat().st_mtime + files_sig
         if cur_mtime != _LAST_SPLIT_DIR_MTIME:
             index_all_split_forms(force=False)
+            clear_split_caches()
             _LAST_SPLIT_DIR_MTIME = cur_mtime
     except Exception as exc:
         logger.warning(f"Ошибка автосинхронизации папки split-forms: {exc}")
@@ -364,51 +366,46 @@ def get_missing_split_forms_for_package(package: dict) -> list[dict]:
     _sync_split_forms_dir_if_changed()
     needed: dict[tuple[str, str], int] = {}
 
+    roman_map = {"I": "1", "II": "2", "III": "3", "IV": "4"}
+
     for lsr in package.get("ЛСР", []):
         if "РИМ" not in str(lsr.get("method") or "").upper():
             continue
         meta = lsr.get("common_meta") or {}
+        rim_meta = lsr.get("rim") if isinstance(lsr.get("rim"), dict) else {}
+
         reg = str(lsr.get("region_code") or meta.get("region_code") or "").strip()
         if reg.isdigit():
             reg = reg.zfill(2)
         if not reg:
             continue
 
-        raw_pl = str(lsr.get("current_price_level") or lsr.get("cur_price_level") or "").strip()
+        raw_pl = " ".join(
+            str(x)
+            for x in (
+                lsr.get("current_price_level"),
+                lsr.get("cur_price_level"),
+                lsr.get("price_level"),
+                rim_meta.get("price_level_cur"),
+                meta.get("current_price_level"),
+            )
+            if x
+        ).strip()
+
         period = ""
         m_q = re.search(r"(\d{4})\s*[-/._]?\s*Q?([1-4])", raw_pl, re.IGNORECASE)
         if m_q:
             period = f"{m_q.group(1)}-Q{m_q.group(2)}"
         else:
-            m_ru = re.search(r"([1-4])\s*кв[^\d]*(\d{4})", raw_pl, re.IGNORECASE)
+            m_ru = re.search(r"(IV|III|II|I|[1-4])\s*кв[^\d]*(\d{4})", raw_pl, re.IGNORECASE)
             if m_ru:
-                period = f"{m_ru.group(2)}-Q{m_ru.group(1)}"
+                q_raw = m_ru.group(1).upper()
+                q_num = roman_map.get(q_raw, q_raw)
+                period = f"{m_ru.group(2)}-Q{q_num}"
 
         if not has_split_for_region(reg, period):
             needed[(reg, period)] = needed.get((reg, period), 0) + 1
 
-    if not needed:
-        return []
-
-    subj_names: dict[str, str] = {}
-    try:
-        from app.services.price_zone_service import get_price_zones_data
-        for z in get_price_zones_data().get("all_zones", []):
-            sc = _norm_region(z.get("subject_code", ""))
-            if sc and sc not in subj_names:
-                subj_names[sc] = str(z.get("subject_name") or "").strip()
-    except Exception:
-        pass
-
-    return [
-        {
-            "region_code": reg,
-            "region_name": subj_names.get(reg, f"Субъект РФ {reg}"),
-            "period": period,
-            "lsr_count": cnt,
-        }
-        for (reg, period), cnt in sorted(needed.items())
-    ]
 
 
 def index_bim_file(file_path: Path, force: bool = False) -> int:

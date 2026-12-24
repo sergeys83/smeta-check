@@ -242,7 +242,6 @@ export default function Home() {
               ref={folderInputRef}
               type="file"
               multiple
-              // @ts-expect-error webkitdirectory is non-standard
               webkitdirectory="true"
               className="hidden"
               onChange={(e) => {

@@ -318,7 +318,7 @@ async def delete_project_file(project_id: int, file_id: int):
     (_project_dir(project_id) / row["filename"]).unlink(missing_ok=True)
     return {"ok": True}
 
-_PARSER_CACHE_VERSION = "3.01.1"
+_PARSER_CACHE_VERSION = "3.01.3"
 
 
 def _package_cache_path(project_id: int) -> Path:

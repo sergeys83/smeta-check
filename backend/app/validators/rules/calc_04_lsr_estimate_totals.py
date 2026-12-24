@@ -43,7 +43,6 @@ def _resolve_indices(lsr: dict) -> Tuple[float, float, float]:
 
     return mach_idx, mat_idx, equip_idx
 
-
 def _sum_lsr_with_sections(lsr: dict) -> Dict[str, float]:
     is_rim = str(lsr.get("method") or "БИМ").upper() == "РИМ"
     keys = (
@@ -106,11 +105,17 @@ def _sum_lsr_with_sections(lsr: dict) -> Dict[str, float]:
         acc["ztm"] += _flt(item.get("ztm_total") or item.get("ztm"))
 
         if is_pnr:
-            full_title = f"{item.get('name') or ''} {item.get('section_name') or ''}"
-            if item.get("is_idle") or _IDLE_RE.search(full_title):
-                acc["idle_cur"] += total_c
-            elif item.get("is_load") or _LOAD_RE.search(full_title):
-                acc["load_cur"] += total_c
+            idle_pct = _flt(item.get("idle_percent"))
+            load_pct = _flt(item.get("load_percent"))
+            if idle_pct > 0 or load_pct > 0:
+                acc["idle_cur"] += round(total_c * (idle_pct / 100.0), 2)
+                acc["load_cur"] += round(total_c * (load_pct / 100.0), 2)
+            else:
+                full_title = f"{item.get('name') or ''} {item.get('section_name') or ''}"
+                if item.get("is_idle") or _IDLE_RE.search(full_title):
+                    acc["idle_cur"] += total_c
+                elif item.get("is_load") or _LOAD_RE.search(full_title):
+                    acc["load_cur"] += total_c
 
         if not is_eq and not is_tr and (is_pnr or "проч" in work_type or summary_type in ("прочее", "прочие")):
             acc["other_base"] += total_b
@@ -132,24 +137,41 @@ def _sum_lsr_with_sections(lsr: dict) -> Dict[str, float]:
             dir_c = _flt(item.get("direct_cur")) or (ot_c + em_c + mat_c)
 
             for sub_res in item.get("resources") or []:
-                if not isinstance(sub_res, dict) or not sub_res.get("is_refined_override"):
+                if not isinstance(sub_res, dict):
                     continue
+                if not is_rim and str(sub_res.get("res_type") or "") == "Machine":
+                    continue
+
                 sub_tr_b = _flt(sub_res.get("transport_base"))
                 sub_tr_c = _flt(sub_res.get("transport_cur"))
-                sub_mat_b = _flt(sub_res.get("total_base")) + sub_tr_b
-                sub_mat_c = _flt(sub_res.get("total_cur")) + sub_tr_c
 
-                mat_b += sub_mat_b
-                mat_c += sub_mat_c
-                dir_b += sub_mat_b
-                dir_c += sub_mat_c
-                emb_tr_c += sub_tr_c
-                acc["trans_base"] += sub_tr_b
-                acc["trans_cur"] += sub_tr_c
+                if sub_res.get("is_refined_override"):
+                    sub_tot_b = _flt(sub_res.get("total_base"))
+                    sub_tot_c = _flt(sub_res.get("total_cur"))
+                    sub_mat_b = sub_tot_b + sub_tr_b
+                    sub_mat_c = sub_tot_c + sub_tr_c
 
-                if _is_tc(sub_res.get("code")):
-                    acc["tc_mat_base"] += _flt(sub_res.get("total_base"))
-                    acc["tc_mat_cur"] += _flt(sub_res.get("total_cur"))
+                    mat_b += sub_mat_b
+                    mat_c += sub_mat_c
+                    dir_b += sub_mat_b
+                    dir_c += sub_mat_c
+                    emb_tr_c += sub_tr_c
+                    acc["trans_base"] += sub_tr_b
+                    acc["trans_cur"] += sub_tr_c
+
+                    if _is_tc(sub_res.get("code")):
+                        acc["tc_mat_base"] += sub_tot_b
+                        acc["tc_mat_cur"] += sub_tot_c
+                elif sub_tr_b != 0.0 or sub_tr_c != 0.0:
+                    if is_rim:
+                        mat_b += sub_tr_b
+                        dir_b += sub_tr_b
+                    mat_c += sub_tr_c
+                    dir_c += sub_tr_c
+                    emb_tr_c += sub_tr_c
+                    acc["trans_base"] += sub_tr_b
+                    acc["trans_cur"] += sub_tr_c
+
 
             pure_mat_b += mat_b
             acc["mat_base"] += mat_b
@@ -158,6 +180,7 @@ def _sum_lsr_with_sections(lsr: dict) -> Dict[str, float]:
             acc["mach_cur"] += em_c
             acc["direct_base"] += dir_b
             acc["direct_cur"] += dir_c
+
         else:
             tr_b = _flt(item.get("transport_base"))
             tr_c = _flt(item.get("transport_cur"))
@@ -175,8 +198,6 @@ def _sum_lsr_with_sections(lsr: dict) -> Dict[str, float]:
                 acc["trans_cur"] += total_c
                 acc["direct_base"] += total_b
                 acc["direct_cur"] += total_c
-                if is_rim:
-                    acc["mat_cur"] += total_c
             elif is_eq:
                 acc["equip_base"] += total_b
                 acc["equip_cur"] += total_c
@@ -210,11 +231,11 @@ def _sum_lsr_with_sections(lsr: dict) -> Dict[str, float]:
 
         if (not has_em_c and mach_idx > 0) or (pure_mat_b > 0 and mat_idx > 0) or (acc["equip_base"] > 0 and equip_idx > 0):
             acc["direct_cur"] = round(
-                acc["ot_cur"] + acc["mach_cur"] + acc["mat_cur"] + acc["standalone_trans_cur"],
+                acc["ot_cur"] + acc["mach_cur"] + acc["mat_cur"],
                 2,
             )
             acc["total_cur"] = round(
-                acc["direct_cur"] + acc["nr_cur"] + acc["sp_cur"] + acc["equip_cur"],
+                acc["direct_cur"] + acc["nr_cur"] + acc["sp_cur"] + acc["equip_cur"] + acc["standalone_trans_cur"],
                 2,
             )
 
@@ -226,6 +247,7 @@ def _sum_lsr_with_sections(lsr: dict) -> Dict[str, float]:
     return {k: round(v, 2) for k, v in acc.items()}
 
 
+
 def _check_est(
     package: dict,
     rule_code: str,
@@ -235,9 +257,9 @@ def _check_est(
     unit: str = "руб.",
     tol: float = RUB_TOLERANCE,
 ) -> List[AuditIssue]:
-    issues: List[AuditIssue] = []
+    issues: List[AuditIssue] = list()
 
-    for lsr in package.get("ЛСР") or []:
+    for lsr in package.get("ЛСР") or list():
         if not isinstance(lsr, dict) or not lsr.get("items"):
             continue
 
@@ -260,11 +282,24 @@ def _check_est(
 
         lsr_fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or lsr_fn
+        
+        if (
+            rule_code == "CALC-04-28"
+            and method != "РИМ"
+            and calc_map.get("standalone_trans_cur", 0.0) > 0
+            and abs(actual_val - (expected_val + calc_map["standalone_trans_cur"])) <= tol
+        ):
+            continue
 
         if rule_code in ("CALC-04-31", "CALC-04-32"):
-            if method == "РИМ" and actual_val == 0.0:
-                continue
-            if method != "РИМ":
+            if method == "РИМ":
+                if actual_val == 0.0:
+                    continue
+                expected_val = calc_map.get(
+                    "standalone_trans_base" if rule_code == "CALC-04-31" else "standalone_trans_cur",
+                    0.0,
+                )
+            else:
                 missing_tr = calc_map.get(
                     "standalone_trans_base" if rule_code == "CALC-04-31" else "standalone_trans_cur",
                     0.0,
@@ -288,11 +323,33 @@ def _check_est(
                     )
                 continue
 
-
         if (
             (actual_val == 0.0 and expected_val == 0.0)
             or (calc_key.startswith("tc_") and actual_val == 0.0)
             or (rule_code in ("CALC-04-03", "CALC-04-04") and actual_val == 0.0)
+        ):
+            continue
+
+        if (
+            rule_code == "CALC-04-05"
+            and method != "РИМ"
+            and calc_map.get("standalone_trans_base", 0.0) > 0
+            and abs(actual_val - (expected_val + calc_map["standalone_trans_base"])) <= tol
+        ):
+            continue
+
+        if (
+            rule_code == "CALC-04-06"
+            and method != "РИМ"
+            and calc_map.get("standalone_trans_cur", 0.0) > 0
+            and abs(actual_val - (expected_val + calc_map["standalone_trans_cur"])) <= tol
+        ):
+            continue
+
+        if (
+            rule_code == "CALC-04-34"
+            and method == "РИМ"
+            and abs(actual_val - round(calc_map["direct_cur"] + calc_map["nr_cur"] + calc_map["sp_cur"], 2)) <= tol
         ):
             continue
 
@@ -319,6 +376,7 @@ def _check_est(
             )
 
     return issues
+
 
 
 @register_rule(

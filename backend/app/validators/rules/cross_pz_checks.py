@@ -338,8 +338,9 @@ def px_03_package_completeness(package: dict, ctx: dict) -> List[AuditIssue]:
 
     def _pref(d: dict) -> str:
         num = (d.get("short_num") or d.get("full_num") or "").strip()
-        parts = num.split("-")
-        return f"{parts[0]}-{parts[1]}" if len(parts) >= 2 else ""
+        m = re.match(r"(\d{2})[-.](\d{2})", num)
+        return f"{m.group(1)}-{m.group(2)}" if m else ""
+
 
     osr_keys = {(_pref(d), _kind(d)) for d in osr_docs if _pref(d)}
     osr_regular_prefs = {p for p, k in osr_keys if k == "regular"}
@@ -369,7 +370,7 @@ def px_03_package_completeness(package: dict, ctx: dict) -> List[AuditIssue]:
         ))
 
     for p, k in sorted(osr_keys):
-        if (p, k) not in lsr_by_key and not (k == "regular" and any(lp == p for lp, _ in lsr_by_key)):
+        if (p, k) not in lsr_by_key and not any(lp == p for lp, _ in lsr_by_key):
             suffix = " (доб.)" if k == "add" else (" (искл.)" if k == "exclude" else "")
             issues.append(_issue(
                 "PX-03", "Проверка наличия сметных документов в пакете сметных документов",

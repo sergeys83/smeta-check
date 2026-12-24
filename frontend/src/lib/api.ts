@@ -675,7 +675,7 @@ export const api = {
   /** GET /api/projects/{id}/documents — разбор сохранённых файлов (структура документов, без проверок). */
   getProjectDocuments: (id: number | string) =>
     getJson<{
-      documents: ParsedDocument[];
+      documents: PackageDocument[];
       missing_split_forms?: {
         region_code: string;
         region_name: string;

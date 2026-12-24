@@ -92,12 +92,12 @@ def base_02_02_resource_code_in_norm(package: dict, ctx: dict) -> List[AuditIssu
             db_res_list = db_norm.get("resources") or []
             if not db_res_list:
                 continue
-
             db_required_codes = {
                 normalize_resource_code(r.get("res_code")).upper()
                 for r in db_res_list
                 if str(r.get("res_code") or "").strip()
                 and str(r.get("res_code") or "").strip() not in AGGREGATE_LABOR_CODES
+                and str(r.get("res_code") or "").strip() not in ("999-9899", "999-9900")
                 and int(r.get("is_abstract") or 0) == 0
             }
             if not db_required_codes:
@@ -107,12 +107,13 @@ def base_02_02_resource_code_in_norm(package: dict, ctx: dict) -> List[AuditIssu
             xml_canon_codes: set[str] = set()
             for res in sub_resources:
                 raw_r = str(res.get("raw_code") or res.get("code") or "").strip()
-                if not raw_r or raw_r == "999-9900" or raw_r.upper().startswith(NON_BASE_PREFIXES):
+                if not raw_r or raw_r in ("999-9899", "999-9900") or raw_r.upper().startswith(NON_BASE_PREFIXES):
                     continue
                 _, clean_r = split_prefix_and_code(raw_r)
                 canon_r = normalize_resource_code(clean_r, is_pnr=pnr_flag).upper()
                 if canon_r:
                     xml_canon_codes.add(canon_r)
+
 
             if method == "БИМ" and not xml_canon_codes:
                 continue

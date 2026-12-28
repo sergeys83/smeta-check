@@ -27,6 +27,43 @@ def _flt(val: str | None) -> float:
     except ValueError:
         return 0.0
 
+def _extract_final_coefs(node: etree._Element | None) -> dict[str, float]:
+    """Извлекает словарь итоговых коэффициентов <Coefficients><Final> по направлениям (Target -> CoefValue)."""
+    res: dict[str, float] = {}
+    if node is None:
+        return res
+    for v in node.xpath("./*[local-name()='Coefficients']/*[local-name()='Final']/*[local-name()='Values']/*[local-name()='Value']"):
+        target = _txt(v, "./*[local-name()='Target']").strip()
+        val = _flt(_txt(v, "./*[local-name()='CoefValue']"))
+        if target and val > 0:
+            res[target] = val
+    return res
+
+
+def _extract_res_coef_rows(res_node: etree._Element | None, item_node: etree._Element | None = None) -> list[dict]:
+    """Извлекает список коэффициентов <Coefficients><Coefficient> ресурса."""
+    rows: list[dict] = []
+    for src in (res_node, item_node):
+        if src is None:
+            continue
+        coefs = src.xpath("./*[local-name()='Coefficients']/*[local-name()='Coefficient']")
+        if coefs:
+            for c in coefs:
+                vals = []
+                for v in c.xpath("./*[local-name()='Values']/*[local-name()='Value']"):
+                    vals.append({
+                        "target": _txt(v, "./*[local-name()='Target']"),
+                        "value": _flt(_txt(v, "./*[local-name()='CoefValue']")),
+                    })
+                rows.append({
+                    "reason": _txt(c, "./*[local-name()='Reason']"),
+                    "name": _txt(c, "./*[local-name()='Name']"),
+                    "values": vals,
+                })
+            break
+    return rows
+
+
 
 def _find_first(node: etree._Element | None, xpath: str) -> etree._Element | None:
     """Аналог Element.find, но через xpath — поддерживает предикат [local-name()='X'].
@@ -824,6 +861,7 @@ def _parse_lsr_item(
         )
         for sub_res in res_nodes:
             sr_tag = etree.QName(sub_res).localname
+            sr_coef_rows = _extract_res_coef_rows(sub_res)
             if sr_tag not in ("Worker", "Machine", "Material", "Equipment", "Transport"):
                 continue
             sr_trans_base = 0.0
@@ -905,6 +943,9 @@ def _parse_lsr_item(
                 "linked_item_num": _txt(sub_res, "./*[local-name()='LinkResource']/*[local-name()='Num']"),
                 "transport_base": round(sr_trans_base, 2),
                 "transport_cur": round(sr_trans_cur, 2),
+                "coef_rows": sr_coef_rows,
+                "final_coefs": _extract_final_coefs(sub_res),
+              
             })
 
         pu_base = _find_first(per_unit, "./*[local-name()='Base']") or per_unit
@@ -986,7 +1027,7 @@ def _parse_lsr_item(
             "resources": sub_resources,
             "idle_percent": idle_percent,
             "load_percent": load_percent,
-
+            "final_coefs": _extract_final_coefs(cost),
         }
 
     res_node = None
@@ -1072,6 +1113,7 @@ def _parse_lsr_item(
         }
 
     res_coeff_price, res_coeff_qty = _extract_res_coeffs(res_node, item)
+    res_coef_rows = _extract_res_coef_rows(res_node, item)
 
     id_res_link = (
         _txt(res_node, "./*[local-name()='LinkResource']/*[local-name()='IDResourceLink']")
@@ -1126,6 +1168,8 @@ def _parse_lsr_item(
         "industry": industry or _txt(res_node, "./*[local-name()='Industry']"),
         "machinist": machinist_info,
         "resources": [],
+        "coef_rows": res_coef_rows,
+        "final_coefs": _extract_final_coefs(res_node) or _extract_final_coefs(item),        
     }
 
 
@@ -2454,6 +2498,7 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
         }
 
     # 5. ОБЪЕКТНЫЙ (ОСР) И СВОДНЫЙ (ССРСС) СМЕТНЫЕ РАСЧЕТЫ
+    
     if doc_type in ("ОСР", "ССРСС"):
         basic_flag = _txt(root, ".//*[local-name()='PriceLevel']/*[local-name()='BasicPrice']").lower()
         price_level = "base" if basic_flag == "true" else "current"
@@ -2513,9 +2558,60 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
             "items": linked_estimates,
         }
 
+        # Выходная форма ОСР: шапка, итого по главам, всего по расчету, подписи.
+        # Правила (OSR-/OSR-05) продолжают работать по плоскому списку items.
+
+    if doc_type == "ОСР":
+        obj_node = _find_first(root, "./*[local-name()='Object']") or root
+
+        def _osr_price_el(node: etree._Element | None) -> dict | None:
+            if node is None:
+                return None
+            return {
+                "building": _flt(_txt(node, "./*[local-name()='Building']")),
+                "mounting": _flt(_txt(node, "./*[local-name()='Mounting']")),
+                "equipment": _flt(_txt(node, "./*[local-name()='Equipment']")),
+                "other": _flt(_txt(node, "./*[local-name()='Other']")),
+                "total": _flt(_txt(node, "./*[local-name()='Total']")),
+            }
+
+        def _osr_linked_rows(tag: str) -> list[dict]:
+            rows = []
+            for r in obj_node.xpath(f"./*[local-name()='{tag}']"):
+                d = _osr_price_el(r) or {}
+                d.update({
+                    "name": _txt(r, "./*[local-name()='Name']"),
+                    "reason": _txt(r, "./*[local-name()='Reason']"),
+                    "percent": _flt(_txt(r, "./*[local-name()='Percent']")),
+                    "link": _txt(r, "./*[local-name()='Link']"),
+                })
+                rows.append(d)
+            return rows
+
+        result["osr_subtotals"] = {
+            "sub_summary_1": _osr_price_el(_find_first(obj_node, "./*[local-name()='SubSummary1']")),
+            "temp_buildings": _osr_linked_rows("TempBuildings"),
+            "sub_summary_2": _osr_price_el(_find_first(obj_node, "./*[local-name()='SubSummary2']")),
+            "additions": _osr_linked_rows("Additions"),
+            "sub_summary_3": _osr_price_el(_find_first(obj_node, "./*[local-name()='SubSummary3']")),
+            "extra": _osr_linked_rows("Extra"),
+            "sub_summary_4": _osr_price_el(_find_first(obj_node, "./*[local-name()='SubSummary4']")),
+            "quantity": _flt(_txt(obj_node, "./*[local-name()='Quantity']")),
+            "price_per_unit": _flt(_txt(obj_node, "./*[local-name()='PricePerUnit']")),
+        }
         # Выходная форма ССРСС: шапка, главы 1-14, итого по главам, всего по расчету, подписи.
         # Правила (CC-01/CC-05) продолжают работать по плоскому списку items.
+        
         if doc_type == "ССРСС":
+            extra_rows = []
+            for r in root.xpath(
+                "./*[local-name()='LocalEstimate' or local-name()='ObjectEstimate'"
+                " or local-name()='Calculation' or local-name()='Addition']"
+            ):
+                row = _ssrss_row(r)
+                if row["name"] or row["reason"] or row["total"]:
+                    extra_rows.append(row)
+
             result["ssr"] = {
                 "customer": _txt(root, "./*[local-name()='Customer']"),
                 "price_year": _txt(root, "./*[local-name()='PriceLevel']/*[local-name()='Year']"),
@@ -2524,9 +2620,11 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
                 "created": _txt(root, "./*[local-name()='Created']"),
                 "approved": _txt(root, "./*[local-name()='Approved']"),
                 "chapters": _parse_ssrss_chapters(root),
+                "extra_rows": extra_rows,
                 "grand_total": _ssrss_prices(_find_first(root, "./*[local-name()='Summary']")),
                 "signatures": _parse_ssrss_signatures(root),
             }
+
         return result
 
     return {"doc_type": doc_type, "filename": filename, **header_meta, "items": []}

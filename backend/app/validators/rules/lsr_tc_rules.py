@@ -252,3 +252,168 @@ def tc_04_unlinked_refined_tc_in_lsr(package: dict, ctx: dict) -> List[AuditIssu
                     )
                 )
     return issues
+    
+# В _get_kac_offers_map добавьте в словарь offers_map[code]:
+# "name": str(off.get("offer_name") or item.get("name") or "").strip(),
+# "estimate_without_vat": float(off.get("estimate_without_vat") or 0.0),
+# "region_code": str(kac.get("region_code") or (kac.get("ka_region") or {}).get("region_code") or "").strip(),
+
+def _iter_tc_full(lsr: dict):
+    """Возвращает (поз, шифр, наименование, ед_изм, цена_текущ_ед) для всех ТЦ_ в ЛСР."""
+    for item in lsr.get("items", []):
+        pos = str(item.get("num", ""))
+        if not item.get("is_work", True):
+            code = _norm_code(item.get("code"))
+            if code.upper().startswith("ТЦ_"):
+                yield (
+                    pos,
+                    code,
+                    str(item.get("name") or "").strip(),
+                    str(item.get("unit") or "").strip(),
+                    float(item.get("price_cur_unit") or 0.0),
+                )
+        for sub in item.get("resources") or []:
+            sub_code = _norm_code(sub.get("code"))
+            if sub_code.upper().startswith("ТЦ_"):
+                yield (
+                    pos,
+                    sub_code,
+                    str(sub.get("name") or "").strip(),
+                    str(sub.get("unit") or "").strip(),
+                    float(sub.get("price_cur_unit") or 0.0),
+                )
+
+
+@register_rule(
+    code="TC-05",
+    name="Проверка соответствия сметной цены позиции «ТЦ_» в ЛСР и КАЦ",
+    stage="Перекрестные проверки",
+    group=GROUP_SYNC,
+)
+def tc_05_price_match_in_lsr(package: dict, ctx: dict) -> List[AuditIssue]:
+    issues: List[AuditIssue] = []
+    offers_map = _get_kac_offers_map(package)
+    if not offers_map:
+        return issues
+
+    for lsr in package.get("ЛСР", []):
+        lsr_fn = lsr.get("filename", "")
+        lsr_num = lsr.get("full_num") or lsr.get("short_num") or lsr_fn
+
+        for pos, code, _, _, lsr_price in _iter_tc_full(lsr):
+            win = offers_map.get(code.upper())
+            if not win:
+                continue
+            kac_price = float(win.get("estimate_without_vat") or 0.0)
+            if lsr_price > 0 and kac_price > 0 and abs(lsr_price - kac_price) > 0.02:
+                issues.append(
+                    AuditIssue(
+                        rule_code="TC-05",
+                        stage="Перекрестные проверки",
+                        group=GROUP_SYNC,
+                        filename=lsr_fn,
+                        doc_type="ЛСР",
+                        smeta_num=lsr_num,
+                        position=pos,
+                        check_name="Проверка соответствия сметной цены позиции «ТЦ_» в ЛСР и КАЦ",
+                        description=(
+                            f"Сметная цена ресурса ({code}) в позиции {pos} ЛСР ({lsr_price:.2f} руб.) "
+                            f"не соответствует сметной цене без НДС в КАЦ ({kac_price:.2f} руб.)."
+                        ),
+                        expected=f"{kac_price:.2f} руб.",
+                        actual=f"{lsr_price:.2f} руб.",
+                        severity="Ошибка",
+                    )
+                )
+    return issues
+
+
+@register_rule(
+    code="TC-06",
+    name="Проверка соответствия наименования позиции «ТЦ_» в ЛСР и КАЦ",
+    stage="Перекрестные проверки",
+    group=GROUP_SYNC,
+)
+def tc_06_name_match_in_lsr(package: dict, ctx: dict) -> List[AuditIssue]:
+    issues: List[AuditIssue] = []
+    offers_map = _get_kac_offers_map(package)
+    if not offers_map:
+        return issues
+
+    for lsr in package.get("ЛСР", []):
+        lsr_fn = lsr.get("filename", "")
+        lsr_num = lsr.get("full_num") or lsr.get("short_num") or lsr_fn
+
+        for pos, code, lsr_name, _, _ in _iter_tc_full(lsr):
+            win = offers_map.get(code.upper())
+            if not win:
+                continue
+            kac_name = str(win.get("name") or "").strip()
+            if lsr_name and kac_name and _norm_unit(lsr_name) != _norm_unit(kac_name):
+                issues.append(
+                    AuditIssue(
+                        rule_code="TC-06",
+                        stage="Перекрестные проверки",
+                        group=GROUP_SYNC,
+                        filename=lsr_fn,
+                        doc_type="ЛСР",
+                        smeta_num=lsr_num,
+                        position=pos,
+                        check_name="Проверка соответствия наименования позиции «ТЦ_» в ЛСР и КАЦ",
+                        description=(
+                            f"Наименование ресурса ({code}) в позиции {pos} ЛСР ({lsr_num}) "
+                            f"отличается от наименования в КАЦ."
+                        ),
+                        expected=kac_name[:200],
+                        actual=lsr_name[:200],
+                        severity="Замечание",
+                    )
+                )
+    return issues
+
+
+@register_rule(
+    code="TC-07",
+    name="Проверка соответствия даты КП в шифре «ТЦ_» данным КАЦ",
+    stage="Перекрестные проверки",
+    group=GROUP_FORMAT,
+)
+def tc_07_region_and_date_in_tc_code(package: dict, ctx: dict) -> List[AuditIssue]:
+    issues: List[AuditIssue] = []
+    offers_map = _get_kac_offers_map(package)
+    if not offers_map:
+        return issues
+
+    for lsr in package.get("ЛСР", []):
+        lsr_fn = lsr.get("filename", "")
+        lsr_num = lsr.get("full_num") or lsr.get("short_num") or lsr_fn
+
+        for pos, code, _, _, _ in _iter_tc_full(lsr):
+            m = TC_CODE_PATTERN.match(code)
+            if not m:
+                continue
+            gd = m.groupdict()
+            code_date = (gd.get("date") or gd.get("srv_date") or "").strip()
+
+            win = offers_map.get(code.upper())
+            if win and code_date and win.get("offer_date") and code_date != win["offer_date"]:
+                issues.append(
+                    AuditIssue(
+                        rule_code="TC-07",
+                        stage="Перекрестные проверки",
+                        group=GROUP_FORMAT,
+                        filename=lsr_fn,
+                        doc_type="ЛСР",
+                        smeta_num=lsr_num,
+                        position=pos,
+                        check_name="Проверка соответствия даты КП в шифре «ТЦ_» данным КАЦ",
+                        description=(
+                            f"Дата обоснования в шифре ресурса ({code_date}) в позиции {pos} ЛСР ({lsr_num}) "
+                            f"не совпадает с датой предложения победителя в КАЦ ({win['offer_date']})."
+                        ),
+                        expected=win["offer_date"],
+                        actual=code_date,
+                        severity="Ошибка",
+                    )
+                )
+    return issues

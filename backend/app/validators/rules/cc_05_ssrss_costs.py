@@ -183,3 +183,51 @@ def cc_05_04_ssrss_other(package: dict, ctx: dict) -> List[AuditIssue]:
 )
 def cc_05_05_ssrss_building(package: dict, ctx: dict) -> List[AuditIssue]:
     return _compare_ssrss_cost(package, "building", "Сметная стоимость строительных работ", "CC-05-05")
+
+@register_rule(
+    code="CC-05-06",
+    name="Проверка переноса затрат на пусконаладочные работы (вхолостую / под нагрузкой)",
+    stage=STAGE,
+    group=GROUP,
+)
+def cc_05_06_pnr_idle_and_load_transfer(package: dict, ctx: dict) -> List[AuditIssue]:
+    """Проверяет, что при наличии в ЛСР ПНР под нагрузкой они не включены в ССРСС на строительство (гл. 1–12)."""
+    issues: List[AuditIssue] = []
+    lsr_by_short = {
+        str(d.get("short_num") or "").strip(): d
+        for d in package.get("ЛСР", [])
+        if d.get("short_num")
+    }
+
+    for ssr in package.get("ССРСС", []):
+        level = ssr.get("price_level", "current")
+        for item in ssr.get("items", []):
+            lsr = lsr_by_short.get(str(item.get("short_num") or "").strip())
+            if not lsr:
+                continue
+            load_rub = float(lsr.get("load_total_rub") or 0.0)
+            idle_rub = float(lsr.get("idle_total_base_rub" if level == "base" else "idle_total_rub") or 0.0)
+            total_rub = float(lsr.get("total_base_rub" if level == "base" else "total_rub") or 0.0)
+            ssr_val = round(float(item.get("total") or 0.0), 2)
+
+            if load_rub > 0 and idle_rub > 0 and abs(ssr_val - round(total_rub / 1000.0, 2)) <= 0.02:
+                issues.append(
+                    AuditIssue(
+                        rule_code="CC-05-06",
+                        stage=STAGE,
+                        group=GROUP,
+                        filename=ssr["filename"],
+                        doc_type="ССРСС",
+                        smeta_num=ssr.get("full_num", ""),
+                        position=str(item.get("num", "")),
+                        check_name="Проверка переноса затрат на пусконаладочные работы (вхолостую / под нагрузкой)",
+                        description=(
+                            f"В позицию ({item.get('num', '')}) ССРСС перенесена полная стоимость ЛСР ({lsr.get('full_num', '')}), "
+                            f"включающая ПНР под нагрузкой, которые по п. 129 Методики № 421/пр относятся на основную деятельность."
+                        ),
+                        expected=f"{round(idle_rub / 1000.0, 2):.2f} тыс. руб. (только ПНР вхолостую)",
+                        actual=f"{ssr_val:.2f} тыс. руб.",
+                        severity="Ошибка",
+                    )
+                )
+    return issues

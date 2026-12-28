@@ -69,6 +69,8 @@ def _compare_osr_cost(package: dict, cost_key: str, cost_label: str, rule_code: 
         _, osr_kind = _doc_key(osr)
         osr_clean = _strip_prefix(osr.get("full_num") or osr.get("short_num"), "ОСР")
         is_pnr_osr = "ПНР" in str(osr.get("reason", "")).upper()
+        osr_level = osr.get("price_level", "current")
+        level_text = "базисном" if osr_level == "base" else "текущем"
 
         for item in osr.get("items", []):
             lsr = _find_matching_lsr(item, osr_kind, lsr_by_key, lsr_by_short)
@@ -78,10 +80,17 @@ def _compare_osr_cost(package: dict, cost_key: str, cost_label: str, rule_code: 
             lsr_clean = _strip_prefix(lsr.get("full_num") or item.get("short_num", ""), "ЛСР")
             osr_val = round(float(item.get(cost_key, 0.0)), 2)
 
-            if is_pnr_osr and cost_key in ("total", "other") and lsr.get("idle_total_rub", 0.0) > 0:
-                lsr_val = round(float(lsr["idle_total_rub"]) / 1000.0, 2)
+            if is_pnr_osr and cost_key in ("total", "other"):
+                idle_key = "idle_total_base_rub" if osr_level == "base" else "idle_total_rub"
+                idle_rub = float(lsr.get(idle_key, 0.0))
+                if idle_rub > 0:
+                    lsr_val = round(idle_rub / 1000.0, 2)
+                else:
+                    rub_key = f"{cost_key}_base_rub" if osr_level == "base" else f"{cost_key}_rub"
+                    lsr_val = round(float(lsr.get(rub_key, 0.0)) / 1000.0, 2)
             else:
-                lsr_val = round(float(lsr.get(f"{cost_key}_rub", 0.0)) / 1000.0, 2)
+                rub_key = f"{cost_key}_base_rub" if osr_level == "base" else f"{cost_key}_rub"
+                lsr_val = round(float(lsr.get(rub_key, 0.0)) / 1000.0, 2)
 
             if abs(osr_val - lsr_val) > 0.015:
                 issues.append(
@@ -95,7 +104,7 @@ def _compare_osr_cost(package: dict, cost_key: str, cost_label: str, rule_code: 
                         stage=STAGE,
                         description=(
                             f"{cost_label} в позиции ({item.get('num', '')}) ОСР ({osr_clean}) "
-                            f"в текущем уровне цен не соответствует показателю в ЛСР ({lsr_clean})."
+                            f"в {level_text} уровне цен не соответствует показателю в ЛСР ({lsr_clean})."
                         ),
                         expected=f"{lsr_val:.2f}",
                         actual=f"{osr_val:.2f}",
@@ -103,6 +112,7 @@ def _compare_osr_cost(package: dict, cost_key: str, cost_label: str, rule_code: 
                     )
                 )
     return issues
+
 
 
 @register_rule(

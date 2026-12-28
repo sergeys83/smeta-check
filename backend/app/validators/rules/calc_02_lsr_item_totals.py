@@ -71,30 +71,54 @@ def calc_02_02_auxiliary_unnormalized_resources(package: dict, ctx: dict) -> Lis
             ot_base = round(_flt(item.get("ot_base")), 2)
             ot_raw = ot_cur if ot_cur > 0 else ot_base
 
-            # По п. 75 Методики № 421/пр 2%/3% считаются от оплаты труда рабочих
-            # с учётом демонтажных/ремонтных коэффициентов (571/пр), но без коэффициентов
-            # на условия производства работ (Прил. 10 к Методике № 421/пр)
-            cond_coef = 1.0
+            # По п. 75 Методики № 421/пр 2% / 3% считаются от оплаты труда рабочих (ОТ)
+            # без учёта поправочных коэффициентов к ОТ/ЗТ (кроме демонтажных/ремонтных 571/пр).
+            dismantle_coef = 1.0
             for cr in item.get("coef_rows") or []:
                 if not isinstance(cr, dict):
                     continue
-                reason_low = str(cr.get("reason") or "").lower()
-                if "прил.10" in reason_low or "прил. 10" in reason_low:
-                    c_val = _flt(cr.get("ot_coef") or cr.get("zt_coef") or cr.get("val"))
-                    if c_val > 0:
-                        cond_coef *= c_val
+                reason_low = f"{cr.get('reason') or ''} {cr.get('name') or ''}".lower()
+                is_dismantle = (
+                    "демонтаж" in reason_low
+                    or "разборк" in reason_low
+                    or ("571/пр" in reason_low and "3.3" in reason_low)
+                )
+                if not is_dismantle:
+                    continue
 
-            if ot_raw > 0:
-                ot_total = round(ot_raw / cond_coef, 2) if cond_coef != 1.0 else ot_raw
+                # Ищем строго коэффициент к оплате труда рабочих ("ОТ") или общий ("ВСЕГО")
+                vals = cr.get("values") or []
+                picked = None
+                for v in vals:
+                    target = str(v.get("target") or "").strip().upper()
+                    c_val = _flt(v.get("value"))
+                    if c_val > 0 and target == "ОТ":
+                        picked = c_val
+                        break
+                if picked is None:
+                    for v in vals:
+                        target = str(v.get("target") or "").strip().upper()
+                        c_val = _flt(v.get("value"))
+                        if c_val > 0 and target in ("", "ВСЕГО", "ЗТ"):
+                            picked = c_val
+                            break
+
+                if picked is not None and picked < 1.0:
+                    dismantle_coef *= picked
+
+
+            worker_base_sum = 0.0
+            for sub_r in item.get("resources") or []:
+                if str(sub_r.get("res_type") or "") == "Worker" and not sub_r.get("is_unaccounted"):
+                    r_cons = _flt(sub_r.get("qty_per_unit") or sub_r.get("norm_qty"))
+                    r_price = _flt(sub_r.get("price_cur_unit") or sub_r.get("price_base_unit"))
+                    if r_cons > 0 and r_price > 0 and item_qty > 0:
+                        worker_base_sum += r_cons * item_qty * r_price
+
+            if worker_base_sum > 0:
+                ot_total = round(worker_base_sum * dismantle_coef, 2)
             else:
-                worker_base_sum = 0.0
-                for sub_r in item.get("resources") or []:
-                    if str(sub_r.get("res_type") or "") == "Worker" and not sub_r.get("is_unaccounted"):
-                        r_cons = _flt(sub_r.get("qty_per_unit") or sub_r.get("norm_qty"))
-                        r_price = _flt(sub_r.get("price_cur_unit") or sub_r.get("price_base_unit"))
-                        if r_cons > 0 and r_price > 0 and item_qty > 0:
-                            worker_base_sum += r_cons * item_qty * r_price
-                ot_total = round(worker_base_sum, 2)
+                ot_total = ot_raw
 
             for res in item.get("resources") or []:
                 r_name = _norm_text(res.get("name"))

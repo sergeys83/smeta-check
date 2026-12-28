@@ -497,9 +497,10 @@ def base_08_08_open_position_links(package: dict, ctx: dict) -> List[AuditIssue]
                 if not r_code or r_code in ("999-9899", "999-9900"):
                     continue
 
-                raw_qty = str(res.get("qty_per_unit") if res.get("qty_per_unit") is not None else res.get("norm_qty") or "").strip().upper()
-                if not raw_qty or raw_qty == "П" or _flt(raw_qty) <= 0.0:
-                    continue
+                raw_qty = str(
+                    res.get("qty_per_unit") if res.get("qty_per_unit") is not None else res.get("norm_qty") or ""
+                ).strip().upper()
+                is_zero_or_project = not raw_qty or raw_qty == "П" or _flt(raw_qty) <= 0.0
 
                 id_res = str(res.get("id_resource") or "").strip()
                 linked_pos = str(res.get("linked_item_num") or res.get("link_num") or "").strip()
@@ -522,7 +523,7 @@ def base_08_08_open_position_links(package: dict, ctx: dict) -> List[AuditIssue]
                                 ),
                                 expected="Привязка уточняющего ресурса по IDResourceLink",
                                 actual="Ссылка на позицию ресурса отсутствует",
-                                severity="Замечание",
+                                severity="Уведомление" if is_zero_or_project else "Замечание",
                             )
                         )
                 elif linked_pos and item_nums and linked_pos not in item_nums:
@@ -545,6 +546,7 @@ def base_08_08_open_position_links(package: dict, ctx: dict) -> List[AuditIssue]
                             severity="Ошибка",
                         )
                     )
+
     return issues
 
 
@@ -903,13 +905,6 @@ def base_08_15_acceptance_act_date_period(package: dict, ctx: dict) -> List[Audi
             )
     return issues
 
-
-@register_rule(
-    code="BASE-08-16",
-    name="Проверка соответствия кода группы уточняющего и неучтенного ресурса",
-    stage=STAGE,
-    group=GROUP,
-)
 
 @register_rule(
     code="BASE-08-16",

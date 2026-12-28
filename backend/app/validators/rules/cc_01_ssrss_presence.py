@@ -328,3 +328,98 @@ def check_price_level_consistency(package: dict, ctx: dict) -> List[AuditIssue]:
                     severity="Ошибка",
                 ))
     return issues
+
+@register_rule(
+    code="CC-01-09",
+    name="Проверка принадлежности шифров ЛСР к объектному сметному расчету (ОСР)",
+    stage=STAGE,
+    group=GROUP,
+)
+def check_lsr_prefix_matches_osr(package: dict, ctx: dict) -> List[AuditIssue]:
+    """Проверяет, что первые две группы цифр (XX-XX) шифра ЛСР совпадают с номером ОСР."""
+    issues: List[AuditIssue] = []
+    for osr in package.get("ОСР", []):
+        osr_short = _norm_num(osr.get("short_num", ""))
+        if not re.fullmatch(r"\d{2}-\d{2}", osr_short):
+            continue
+        for item in osr.get("items", []):
+            lsr_short = _norm_num(item.get("short_num", ""))
+            if re.match(r"^\d{2}-\d{2}-\d{2}", lsr_short) and not lsr_short.startswith(f"{osr_short}-"):
+                issues.append(
+                    AuditIssue(
+                        rule_code="CC-01-09",
+                        stage=STAGE,
+                        group=GROUP,
+                        filename=osr["filename"],
+                        doc_type="ОСР",
+                        smeta_num=osr.get("full_num", ""),
+                        position=str(item.get("num", "")),
+                        check_name="Проверка принадлежности шифров ЛСР к объектному сметному расчету (ОСР)",
+                        description=(
+                            f"Локальный сметный расчет ({lsr_short}) включен в ОСР ({osr_short}), "
+                            f"но его префикс объекта не соответствует номеру ОСР."
+                        ),
+                        expected=f"{osr_short}-XX",
+                        actual=lsr_short,
+                        severity="Ошибка",
+                    )
+                )
+    return issues
+
+
+@register_rule(
+    code="CC-01-10",
+    name="Проверка обоснований сметных расчетов на отдельные виды затрат (СРоЗ) в ССРСС",
+    stage=STAGE,
+    group=GROUP,
+)
+def check_ssrss_cost_calculations(package: dict, ctx: dict) -> List[AuditIssue]:
+    """Проверяет наличие обоснования и файла для строк СРоЗ (Calculation) в ССРСС."""
+    issues: List[AuditIssue] = []
+    attached_low = {str(fn).lower() for fn in package.get("attached_files", [])}
+    docs_low = {str(d.get("filename", "")).lower() for d in package.get("documents", [])}
+    all_files = attached_low | docs_low
+
+    for ssr in package.get("ССРСС", []):
+        chapters = (ssr.get("ssr") or {}).get("chapters") or []
+        for ch in chapters:
+            for row in ch.get("rows") or []:
+                if row.get("kind") != "СР":
+                    continue
+                reason = str(row.get("reason") or "").strip()
+                link = str(row.get("link") or "").strip()
+                if not reason:
+                    issues.append(
+                        AuditIssue(
+                            rule_code="CC-01-10",
+                            stage=STAGE,
+                            group=GROUP,
+                            filename=ssr["filename"],
+                            doc_type="ССРСС",
+                            smeta_num=ssr.get("full_num", ""),
+                            position=f"Глава {ch.get('num')}, поз. {row.get('num', '')}",
+                            check_name="Проверка обоснований сметных расчетов на отдельные виды затрат (СРоЗ) в ССРСС",
+                            description=f"Для сметного расчета «{row.get('name', '')}» в ССРСС не указано обоснование.",
+                            expected="Указание номера/шифра расчета СРоЗ",
+                            actual="Пусто",
+                            severity="Замечание",
+                        )
+                    )
+                if link and link.lower() not in all_files:
+                    issues.append(
+                        AuditIssue(
+                            rule_code="CC-01-10",
+                            stage=STAGE,
+                            group=GROUP,
+                            filename=ssr["filename"],
+                            doc_type="ССРСС",
+                            smeta_num=ssr.get("full_num", ""),
+                            position=f"Глава {ch.get('num')}, поз. {row.get('num', '')}",
+                            check_name="Проверка обоснований сметных расчетов на отдельные виды затрат (СРоЗ) в ССРСС",
+                            description=f"Файл сметного расчета «{link}», указанный в ССРСС, отсутствует в пакете.",
+                            expected=link,
+                            actual="Отсутствует в пакете",
+                            severity="Ошибка",
+                        )
+                    )
+    return issues

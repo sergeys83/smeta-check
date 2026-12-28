@@ -22,6 +22,8 @@ from app.core.config import settings
 from app.parsers.package_parser import parse_uploaded_package
 from app.validators.engine import AuditIssue, run_package_audit, export_issues_to_excel
 
+from fastapi import BackgroundTasks
+
 router = APIRouter()
 _AUDIT_SEMAPHORE = asyncio.Semaphore(2)
 
@@ -418,33 +420,37 @@ def _run_documents_sync(project_id: int) -> dict:
         "missing_split_forms": get_missing_split_forms_for_package(package),
     }
 
-
-def _run_audit_sync(project_id: int, rules: Optional[List[str]], is_reexamination: bool) -> dict:
-    """Полная проверка пакета. Полный протокол пишется в JSONL-файл (построчно,
-    без накопления в памяти), в HTTP-ответ уходит превью (первые
-    _PROTOCOL_PREVIEW_LIMIT записей) + агрегаты. Причина: сериализация сотен
-    тысяч замечаний в JSON добавляет ~1,5 ГБ и приводит к OOM (см. отчёт
-    нагрузочного теста)."""
-    raw_files = _load_project_files_sync(project_id)
-    started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-
+def _create_audit_run_sync(project_id: int) -> int:
     con = _conn()
     try:
         with _WRITE_LOCK:
             cur = con.execute(
                 "INSERT INTO audit_runs(project_id, started_at, status) VALUES(?, ?, 'running')",
-                (project_id, started_at),
+                (project_id, datetime.now(timezone.utc).isoformat(timespec="seconds")),
             )
             con.commit()
-            run_id = int(cur.lastrowid)
+            return int(cur.lastrowid)
     finally:
         con.close()
+
+
+def _audit_pipeline_sync(project_id: int, run_id: int,
+                         rules: Optional[List[str]], is_reexamination: bool) -> dict:
+    
+    """Полная проверка пакета. Полный протокол пишется в JSONL-файл (построчно,
+    без накопления в памяти), в HTTP-ответ уходит превью (первые
+    _PROTOCOL_PREVIEW_LIMIT записей) + агрегаты. Причина: сериализация сотен
+    тысяч замечаний в JSON добавляет ~1,5 ГБ и приводит к OOM (см. отчёт
+    нагрузочного теста).
+    То же самое, что раньше делал _run_audit_sync, но для заранее созданного рана."""
 
     status = "error"
     finished_at: Optional[str] = None
     counts = {"total": 0, "errors": 0, "remarks": 0, "notices": 0}
     protocol_path: Optional[Path] = None
+    raw_files: list[tuple[str, bytes]] = []
     try:
+        raw_files = _load_project_files_sync(project_id)
         package = _get_or_parse_package_sync(project_id, raw_files)
         issues = run_package_audit(
             raw_files, package, selected_rules=rules, is_reexamination=is_reexamination
@@ -513,6 +519,9 @@ def _run_audit_sync(project_id: int, rules: Optional[List[str]], is_reexaminatio
         status = "done"
         finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         return result
+    except Exception:
+        finished_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        raise
     finally:
         con = _conn()
         try:
@@ -545,6 +554,18 @@ def _run_audit_excel_sync(project_id: int, rules: Optional[List[str]], is_reexam
     )
     return export_issues_to_excel(issues)
 
+def _ensure_project_has_files_sync(project_id: int) -> None:
+    con = _conn()
+    try:
+        _get_project_or_404(con, project_id)
+        row = con.execute(
+            "SELECT COUNT(*) FROM project_files WHERE project_id=?", (project_id,)
+        ).fetchone()
+    finally:
+        con.close()
+    if not row[0]:
+        raise HTTPException(status_code=400, detail="В проекте нет файлов для проверки")
+
 
 @router.get(
     "/{project_id}/documents",
@@ -553,16 +574,30 @@ def _run_audit_excel_sync(project_id: int, rules: Optional[List[str]], is_reexam
 async def project_documents(project_id: int):
     return await asyncio.to_thread(_run_documents_sync, project_id)
 
-
-@router.post("/{project_id}/audit", summary="Проверить сохранённые файлы проекта (JSON для фронтенда)")
+@router.post("/{project_id}/audit", summary="Запустить проверку (фоново), возвращает run_id")
 async def audit_project(
     project_id: int,
+    background: BackgroundTasks,
     rules: Optional[List[str]] = Query(None, description="Коды правил (если пусто — все)"),
     is_reexamination: bool = Query(False, description="Повторная экспертиза"),
 ):
-    async with _AUDIT_SEMAPHORE:
-        return await asyncio.to_thread(_run_audit_sync, project_id, rules, is_reexamination)
+    await asyncio.to_thread(_ensure_project_has_files_sync, project_id)    # 400/404 до создания рана
+    run_id = _create_audit_run_sync(project_id)
+    background.add_task(_run_audit_background, project_id, run_id, rules, is_reexamination)
+    return {"run_id": run_id, "status": "running", "project_id": project_id}
 
+async def _run_audit_background(project_id: int, run_id: int, rules, is_reexamination):
+    async with _AUDIT_SEMAPHORE:              # семафор переехал из HTTP-слоя сюда
+        await asyncio.to_thread(_audit_pipeline_sync, project_id, run_id, rules, is_reexamination)
+
+@router.post("/{project_id}/audit-sync", summary="Старое синхронное поведение (для совместимости)")
+async def audit_project_sync(
+    project_id: int,
+    rules: Optional[List[str]] = Query(None),
+    is_reexamination: bool = Query(False),
+):
+    async with _AUDIT_SEMAPHORE:
+        return await asyncio.to_thread(_run_audit_sync_legacy, project_id, rules, is_reexamination)
 
 @router.post("/{project_id}/audit-excel", summary="Проверить проект и скачать Protocol_Audit.xlsx")
 async def audit_project_excel(
@@ -672,8 +707,15 @@ def _load_saved_run_result_sync(project_id: int, run_id: int) -> dict:
         con.close()
 
     if run["status"] != "done":
-        raise HTTPException(status_code=400, detail="Проверка ещё не завершена или завершилась с ошибкой")
-
+        return {
+            "run_id": run_id,
+            "status": run["status"],          # 'running' или 'error'
+            "started_at": run["started_at"],
+            "finished_at": run["finished_at"],
+            "total": run["total"], "errors": run["errors"],
+            "remarks": run["remarks"], "notices": run["notices"],
+        }
+    
     path = Path(run["protocol_path"]) if run["protocol_path"] else None
     if not path or not path.exists():
         raise HTTPException(status_code=404, detail="Файл протокола этой проверки не найден")
@@ -744,14 +786,38 @@ def _load_saved_run_result_sync(project_id: int, run_id: int) -> dict:
         },
     }
 
+def _run_audit_sync_legacy(project_id: int, rules: Optional[List[str]],
+                           is_reexamination: bool) -> dict:
+    run_id = _create_audit_run_sync(project_id)
+    return _audit_pipeline_sync(project_id, run_id, rules, is_reexamination)
+
 
 @router.get(
     "/{project_id}/audit-runs/{run_id}",
     summary="Получить сохранённый результат проверки (превью + агрегаты) без повторного запуска",
 )
 async def get_audit_run_result(project_id: int, run_id: int):
-    return await asyncio.to_thread(_load_saved_run_result_sync, project_id, run_id)
+    con = _conn()
+    try:
+        run = _get_run_or_404(con, project_id, run_id)
+    finally:
+        con.close()
 
+    if run["status"] != "done":
+        return {
+            "run_id": run_id,
+            "status": run["status"],          # 'running' или 'error'
+            "started_at": run["started_at"],
+            "finished_at": run["finished_at"],
+            "total": run["total"], "errors": run["errors"],
+            "remarks": run["remarks"], "notices": run["notices"],
+        }
+
+    result = await asyncio.to_thread(_load_saved_run_result_sync, project_id, run_id)
+    result["status"] = "done"        # <- ключ, которого ждёт поллинг
+    result["started_at"] = run["started_at"]
+    result["finished_at"] = run["finished_at"]
+    return result
 
 def _run_excel_from_protocol_sync(project_id: int, run_id: int):
     con = _conn()

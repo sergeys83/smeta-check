@@ -1,0 +1,35 @@
+﻿=== AUDIT: smeta-check ===
+Date: 2026-12-27 15:44 | Files: 142 | Size: 206.91 MB
+Path: D:\smeta-check
+
+[!!!] .env РІ РєРѕСЂРЅРµ РїСЂРѕРµРєС‚Р°: РЅРµ РєРѕРјРјРёС‚РёС‚СЊ, РЅРµ Р°СЂС…РёРІРёСЂРѕРІР°С‚СЊ, РїСЂРѕРІРµСЂРёС‚СЊ .gitignore
+
+--- FILE TYPES ---
+.py          50 pcs      0,78 MB
+.tsx         12 pcs      0,23 MB
+.md           6 pcs       0,1 MB
+.ts           4 pcs      0,04 MB
+.json         3 pcs      0,26 MB
+.yml          1 pcs         0 MB
+.css          1 pcs         0 MB
+
+--- HEAVY FILES > 200 KB ---
+     269 KB  frontend\package-lock.json
+
+--- REFACTOR CANDIDATES (rules/validate, > 50 KB) ---
+none
+
+--- POSSIBLE HARDCODED SECRETS: 0 ---
+none
+
+--- DEPLOY READINESS ---
+[OK]  ./docker-compose.yml
+[NO]  ./Dockerfile
+[OK]  backend/Dockerfile
+[OK]  backend/requirements.txt
+[OK]  frontend/package.json
+[OK]  ./.gitignore
+[OK]  ./.env.example
+
+frontend/node_modules: 559 MB (not in archive)
+backend/venv: 466,4 MB (not in archive)

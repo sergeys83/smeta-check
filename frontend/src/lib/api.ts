@@ -501,6 +501,8 @@ export interface AuditRunInfo {
 }
 
 export interface AuditResponse {
+  /** Статус прогона: 'running' | 'done' | 'error' (есть не во всех ответах). */
+  status?: string;
   documents: PackageDocument[];
   protocol_all: AuditIssue[];
   protocol_by_document: Record<string, AuditIssue[]>;
@@ -684,42 +686,65 @@ export const api = {
       }[];
     }>(`/api/projects/${id}/documents`),
 
-  /** POST /api/projects/{id}/audit — проверка сохранённых файлов проекта. */
-  runProjectAudit: (id: number | string, rules: string[] | null, isReexamination: boolean) =>
-    getJson<AuditResponse>(`/api/projects/${id}/audit?${api._auditParams(rules, isReexamination)}`, {
-      method: "POST",
-    }),
+  /**
+   * POST /api/projects/{id}/audit — запуск проверки сохранённых файлов проекта.
+   * Бэкенд выполняет проверку ФОНОВО и сразу возвращает {run_id, status:"running"}.
+   * Метод поллит GET /api/projects/{id}/audit-runs/{run_id} до статуса done/error
+   * и возвращает полный результат проверки. Совместимо со старым синхронным
+   * бэкендом: если в ответе сразу есть summary, возвращаем его как есть.
+   * onPoll вызывается раз в 2 секунды с прошедшим временем (для индикации в UI).
+   */
+  runProjectAudit: async (
+    id: number | string,
+    rules: string[] | null,
+    isReexamination: boolean,
+    onPoll?: (elapsedSec: number) => void,
+  ): Promise<AuditResponse> => {
+    const started = await getJson<AuditResponse>(
+      `/api/projects/${id}/audit?${api._auditParams(rules, isReexamination)}`,
+      { method: "POST" },
+    );
+    // Старый синхронный бэкенд отвечает полным результатом сразу.
+    if (started.summary) return started;
+    const runId = started.run_id;
+    if (typeof runId !== "number") {
+      throw new Error("Сервер не вернул идентификатор запуска проверки (run_id)");
+    }
+    const POLL_MS = 2000;
+    const MAX_WAIT_MS = 30 * 60_000; // 30 минут — после этого считаем запуск зависшим
+    const startedAt = Date.now();
+    let networkErrors = 0;
+    for (;;) {
+      await new Promise((r) => setTimeout(r, POLL_MS));
+      const elapsedMs = Date.now() - startedAt;
+      if (elapsedMs > MAX_WAIT_MS) {
+        throw new Error(
+          "Проверка выполняется дольше 30 минут. Она продолжается на сервере — откройте проект позже, результат появится в истории проверок.",
+        );
+      }
+      let run: AuditResponse;
+      try {
+        run = await api.getAuditRun(id, runId);
+        networkErrors = 0;
+      } catch {
+        // разовые сетевые сбои при поллинге не прерывают ожидание
+        if (++networkErrors >= 5) {
+          throw new Error("Связь с сервером потеряна во время ожидания проверки");
+        }
+        continue;
+      }
+      if (run.status === "done") return run;
+      if (run.status === "error") {
+        throw new Error("Проверка завершилась с ошибкой на сервере (см. журнал бэкенда)");
+      }
+      onPoll?.(Math.floor(elapsedMs / 1000));
+    }
+  },
 
   /** POST /api/projects/{id}/audit-excel — проверка проекта + скачивание протокола. */
   downloadProjectExcel: async (id: number | string, rules: string[] | null, isReexamination: boolean) => {
     const r = await fetch(`${API_BASE}/api/projects/${id}/audit-excel?${api._auditParams(rules, isReexamination)}`, {
       method: "POST",
-    });
-    if (!r.ok) {
-      const err = await r.text().catch(() => r.statusText);
-      throw new Error(err || `Ошибка запроса: ${r.status}`);
-    }
-    const blob = await r.blob();
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "Protocol_Audit.xlsx";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.URL.revokeObjectURL(url);
-  },
-
-  /**
-   * POST /api/projects/{id}/protocol-excel — выгрузить Protocol_Audit.xlsx
-   * из уже полученного протокола (без повторного запуска проверок).
-   * Принимает {protocol_all: AuditIssue[]}.
-   */
-  downloadProtocolExcel: async (id: number | string, protocolAll: AuditIssue[]) => {
-    const r = await fetch(`${API_BASE}/api/projects/${id}/protocol-excel`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ protocol_all: protocolAll }),
     });
     if (!r.ok) {
       const err = await r.text().catch(() => r.statusText);

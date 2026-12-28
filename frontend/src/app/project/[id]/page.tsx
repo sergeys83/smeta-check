@@ -78,6 +78,7 @@ export default function ProjectPage() {
   const [pageError, setPageError] = useState<string | null>(null);
   const [uploadInfo, setUploadInfo] = useState<string | null>(null);
   const [result, setResult] = useState<AuditResponse | null>(null);
+  const [auditElapsed, setAuditElapsed] = useState<number | null>(null);
 
   const projectQuery = useQuery({
     queryKey: ["project", id],
@@ -193,14 +194,24 @@ export default function ProjectPage() {
     if (!hasStoredFiles || running) return;
     setPageError(null);
     setRunning(true);
+    setAuditElapsed(null);
     try {
-      const res = await api.runProjectAudit(id, selectedRules, isReexamine);
+      // Бэкенд запускает проверку фоново и возвращает run_id;
+      // runProjectAudit дожидается готовности и возвращает ПОЛНЫЙ результат.
+      const res = await api.runProjectAudit(id, selectedRules, isReexamine, (sec) =>
+        setAuditElapsed(sec),
+      );
+      if (!res.summary) {
+        throw new Error("Сервер вернул неполный результат проверки");
+      }
       setResult(res);
+      setAuditElapsed(null);
       setTab("protocol");
     } catch (e) {
       setPageError(e instanceof Error ? e.message : "Неизвестная ошибка при проверке");
     } finally {
       setRunning(false);
+      setAuditElapsed(null);
     }
   };
 
@@ -213,13 +224,12 @@ export default function ProjectPage() {
     setDownloading(true);
     setPageError(null);
     try {
-      // Этап 0: полный протокол хранится на сервере — Excel собирается там же,
-      // без передачи всего протокола из браузера.
-      if (typeof result.run_id === "number") {
-        await api.downloadRunProtocolExcel(id, result.run_id);
-      } else {
-        await api.downloadProtocolExcel(id, result.protocol_all);
+      // Полный протокол хранится на сервере (JSONL прогона) — Excel собирается
+      // там же по лёгкому GET-роуту, браузер ничего не передаёт.
+      if (typeof result.run_id !== "number") {
+        throw new Error("Протокол устарел (нет идентификатора прогона) — запустите проверку заново");
       }
+      await api.downloadRunProtocolExcel(id, result.run_id);
     } catch (e) {
       setPageError(e instanceof Error ? e.message : "Не удалось выгрузить Excel");
     } finally {
@@ -261,6 +271,9 @@ export default function ProjectPage() {
               {running ? (
                 <>
                   <Loader2 className="size-4 animate-spin" /> Идёт проверка…
+                  {auditElapsed != null && (
+                    <span className="tabular-nums"> {Math.floor(auditElapsed / 60)}:{String(auditElapsed % 60).padStart(2, "0")}</span>
+                  )}
                 </>
               ) : (
                 <>
@@ -299,7 +312,7 @@ export default function ProjectPage() {
               }`}
             >
               {t.label}
-              {t.key === "protocol" && result ? (
+              {t.key === "protocol" && result?.summary ? (
                 <span className="ml-2 rounded-full bg-rose-100 px-1.5 py-0.5 text-[11px] font-semibold text-rose-700">
                   {result.summary.errors}
                 </span>
@@ -427,7 +440,7 @@ export default function ProjectPage() {
             ))}
 
           {tab === "protocol" &&
-            (result ? (
+            (result?.summary ? (
               <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   <StatCard label="Всего" value={result.summary.total} icon={Info} tone="text-slate-700" bg="bg-slate-100" />

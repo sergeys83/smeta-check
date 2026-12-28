@@ -3,6 +3,7 @@
 """
 import asyncio
 import gzip
+import io
 import pickle
 import json
 import shutil
@@ -13,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import APIRouter, Body, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from loguru import logger
@@ -830,13 +831,23 @@ def _run_excel_from_protocol_sync(project_id: int, run_id: int):
         raise HTTPException(
             status_code=404, detail="Полный протокол этой проверки не сохранён"
         )
-    issues: List[AuditIssue] = []
-    with path.open("r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line:
-                issues.append(AuditIssue(**json.loads(line)))
-    return export_issues_to_excel(issues)
+    # Кэш готового Excel рядом с JSONL-протоколом: книга собирается один раз,
+    # повторные скачивания отдают файл с диска без пересборки (быстро и без
+    # нагрузки на CPU). Пересобираем только если JSONL обновился.
+    excel_path = path.with_suffix(".xlsx")
+    if not excel_path.exists() or excel_path.stat().st_mtime < path.stat().st_mtime:
+        issues: List[AuditIssue] = []
+        with path.open("r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    issues.append(AuditIssue(**json.loads(line)))
+        excel_stream = export_issues_to_excel(issues)
+        tmp_path = excel_path.with_suffix(".xlsx.tmp")
+        with tmp_path.open("wb") as out:
+            out.write(excel_stream.getvalue())
+        tmp_path.replace(excel_path)
+    return io.BytesIO(excel_path.read_bytes())
 
 
 @router.get(
@@ -851,30 +862,8 @@ async def audit_run_protocol_excel(project_id: int, run_id: int):
         headers={"Content-Disposition": 'attachment; filename="Protocol_Audit.xlsx"'},
     )
 
-@router.post(
-    "/{project_id}/protocol-excel",
-    summary="Выгрузить Protocol_Audit.xlsx из переданного протокола (без запуска проверок)",
-)
-async def protocol_excel_from_issues(
-    project_id: int,
-    payload: dict = Body(...),
-):
-    """Принимает JSON {protocol_all: [...]} (или просто список issues) и заполняет
-    шаблон Protocol_Audit.xlsx без повторного запуска проверок. Используется
-    кнопкой «Excel-протокол», когда протокол уже получен кнопкой «Проверить»."""
-    con = _conn()
-    try:
-        _get_project_or_404(con, project_id)
-    finally:
-        con.close()
-    raw_issues = payload.get("protocol_all") if isinstance(payload, dict) else payload
-    if not isinstance(raw_issues, list):
-        raise HTTPException(status_code=422, detail="Ожидается {protocol_all: [...]} или список issues")
-    issues = [AuditIssue(**{k: v for k, v in (it or {}).items() if k in AuditIssue.model_fields})
-              for it in raw_issues]
-    excel_stream = await asyncio.to_thread(export_issues_to_excel, issues)
-    return StreamingResponse(
-        excel_stream,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="Protocol_Audit.xlsx"'},
-    )
+# Роут POST /{project_id}/protocol-excel удалён: он требовал передавать весь
+# протокол JSON-ом из браузера (тяжело и при обрезке давал неполный Excel).
+# Обе кнопки скачивания работают через лёгкий
+# GET /{project_id}/audit-runs/{run_id}/protocol-excel (Excel из сохранённого
+# JSONL прогона, с кэшем готового файла).

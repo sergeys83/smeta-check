@@ -37,7 +37,7 @@ export function ProtocolBrowser({
   // Если в ответе audit протокол обрезан — показываем превью из ответа
   // как первую страницу, а дальше догружаем с сервера.
   const serverTotal = page?.total;
-  const knownTotal = result.summary.total;
+  const knownTotal = result.summary?.total ?? 0;
 
   const loadPage = useCallback(
     async (nextOffset: number) => {
@@ -72,18 +72,17 @@ export function ProtocolBrowser({
 
   const issues: AuditIssue[] = useMemo(() => {
     if (hasServerProtocol && page) return page.items;
-    return result.protocol_all;
+    return result.protocol_all ?? [];
   }, [hasServerProtocol, page, result.protocol_all]);
 
   const downloadFull = async () => {
     setDownloading(true);
     setError(null);
     try {
-      if (hasServerProtocol) {
-        await api.downloadRunProtocolExcel(projectId, runId!);
-      } else {
-        await api.downloadProtocolExcel(projectId, result.protocol_all);
+      if (!hasServerProtocol) {
+        throw new Error("Протокол устарел (нет идентификатора прогона) — запустите проверку заново");
       }
+      await api.downloadRunProtocolExcel(projectId, runId!);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Не удалось выгрузить Excel");
     } finally {

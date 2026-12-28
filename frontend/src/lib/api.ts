@@ -121,6 +121,98 @@ export interface KacSection {
   items_count?: number;
 }
 
+/* ===== ОСР: выходная форма по шаблону ObjectEstimate-3_01 ===== */
+
+/** Составляющие стоимости (графы 4–8 ОСР). */
+export interface OsrPriceEl {
+  building?: number;
+  mounting?: number;
+  equipment?: number;
+  other?: number;
+  total?: number;
+}
+
+/** Строка ОСР: позиция (ЛСР/ОСР) или дополнение. */
+export interface OsrPosition extends OsrPriceEl {
+  row_type?: string;
+  num?: string;
+  name?: string;
+  reason?: string;
+  link?: string;
+}
+
+/** Выходная форма ОСР. */
+export interface OsrData {
+  num?: string;
+  name?: string;
+  region?: string;
+  sub_region?: string;
+  reason?: string;
+  quantity?: number;
+  price_per_unit?: number;
+  quantity_unit?: string;
+  created?: string;
+  approved?: string;
+  price_level?: { year?: string; quarter?: string; basic_price?: boolean } | null;
+  summary?: OsrPriceEl | null;
+  positions: OsrPosition[];
+  subtotals: {
+    sub_summary_1?: OsrPriceEl | null;
+    temp_buildings?: OsrPosition[];
+    sub_summary_2?: OsrPriceEl | null;
+    additions?: OsrPosition[];
+    sub_summary_3?: OsrPriceEl | null;
+    extra?: OsrPosition[];
+    sub_summary_4?: OsrPriceEl | null;
+    quantity?: number;
+    price_per_unit?: number;
+  };
+  signatures?: { role: string; name?: string; position?: string; department?: string }[];
+}
+
+/* ===== ВОР: выходная форма по шаблону QuantityTakeoff-3_01 ===== */
+
+/** Ссылка позиции ВОР на обосновывающий документ. */
+export interface VorLink {
+  file?: string;
+  page?: string;
+  page_desc?: string;
+}
+
+/** Строка ВОР: работа / оборудование / ресурс. */
+export interface VorItem {
+  num?: string;
+  type?: string;
+  name?: string;
+  unit?: string;
+  qty?: number;
+  formula?: string;
+  /** Ссылки на обоснование: файл, страницы, описание. */
+  raw_links?: VorLink[];
+  linked_files?: { file?: string; page?: string; page_desc?: string }[];
+  comment?: string;
+  is_sub_resource?: boolean;
+}
+
+/** Раздел ВОР. */
+export interface VorSection {
+  num?: string;
+  name?: string;
+  items: VorItem[];
+}
+
+/** Выходная форма ВОР. */
+export interface VorData {
+  full_num?: string;
+  reason?: string;
+  construction_name?: string;
+  object_name?: string;
+  date?: string;
+  signatures: { role: string; name?: string; position?: string }[];
+  files: { id?: string; filename?: string }[];
+  sections: VorSection[];
+}
+
 export interface PackageDocument {
   doc_type: "ЛСР" | "ОСР" | "ССРСС" | "ВОР" | "КА" | "ПЗ сметная" | "ПЗ проектная" | string;
   method?: string; // для ЛСР: БИМ | РИМ
@@ -148,6 +240,10 @@ export interface PackageDocument {
   kac_sections?: KacSection[];
   export_datetime?: string;
   signatories?: { role?: string; fio?: string; position?: string; department?: string }[];
+  /** ОСР (ObjectEstimate-3_01): шапка, позиции, итоги, подписи. */
+  osr?: OsrData | null;
+  /** ВОР (QuantityTakeoff-3_01): шапка, разделы, позиции. */
+  vor?: VorData | null;
 }
 
 /* ===== ЛСР РИМ: выходная форма по шаблону LocalEstimateResourceIndexMethod-3_01 ===== */
@@ -525,6 +621,8 @@ export interface Project {
   address?: string | null;
   created_at: string;
   files_count: number;
+  /** Определённая по сметам редакция ФСНБ, напр. «ФСНБ-2022, ред. 19». */
+  fsnb_label?: string | null;
 }
 
 export interface ProjectCreate {
@@ -550,6 +648,8 @@ export interface ProjectDetails {
   price_zone?: string | null;
   address?: string | null;
   created_at: string;
+  /** Определённая по сметам редакция ФСНБ, напр. «ФСНБ-2022, ред. 19». */
+  fsnb_label?: string | null;
   files: ProjectFile[];
 }
 

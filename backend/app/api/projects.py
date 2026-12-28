@@ -31,7 +31,7 @@ _AUDIT_SEMAPHORE = asyncio.Semaphore(2)
 _DB_PATH = str(settings.PROJECTS_DB_PATH)
 _WRITE_LOCK = threading.Lock()
 _ALLOWED_EXT = (".gge", ".xml", ".gsfx", ".zip")
-_PROJECT_COLUMNS = ("code", "obj_date", "price_zone", "address")
+_PROJECT_COLUMNS = ("code", "obj_date", "price_zone", "address", "fsnb_label")
 
 # Этап 0: обрезка протокола. Полный протокол всегда хранится в файле
 # (JSONL — одна запись замечания на строку), в HTTP-ответ отдаётся только
@@ -113,6 +113,88 @@ def _project_dir(project_id: int) -> Path:
     return base
 
 
+_FSNB_XML_SCAN_LIMIT = 5        # сколько XML внутри архива проверяем на реквизиты СНБ
+_FSNB_FILE_MAX_BYTES = 30 * 1024 * 1024  # не сканируем файлы больше 30 МБ
+
+
+def _fsnb_scan_xml(xml_bytes: bytes) -> "dict | None":
+    """Лёгкий поиск реквизитов сметно-нормативной базы в XML
+    (.gge ЛСР: Legal/Main или SNB; .gsfx ГРАНД: любой признак ФСНБ-ГГГГ)."""
+    import re as _re
+    from lxml import etree as _etree
+
+    try:
+        root = _etree.fromstring(xml_bytes)
+    except Exception:
+        root = None
+
+    info = {"name": "", "reg_num": "", "reg_date": "", "addon": ""}
+
+    def _t(node, tag: str) -> str:
+        if node is None:
+            return ""
+        found = node.xpath(f".//*[local-name()='{tag}']")
+        return (found[0].text or "").strip() if found and found[0].text else ""
+
+    main = None
+    if root is not None:
+        found = root.xpath(".//*[local-name()='Legal']/*[local-name()='Main']")
+        if not found:
+            found = root.xpath(".//*[local-name()='SNB']")
+        main = found[0] if found else None
+    if main is not None:
+        info["name"] = _t(main, "Name")
+        info["reg_num"] = _t(main, "Num")
+        info["reg_date"] = _t(main, "Date")
+        info["addon"] = _t(main, "Orders") or _t(main, "Addon")
+
+    if not info["name"]:
+        # запасной признак: упоминание ФСНБ/СНБ/ГЭСН с годом в тексте XML
+        probe = xml_bytes[:2_000_000].decode("utf-8", errors="ignore")
+        m = _re.search("(?:ФСНБ|СНБ|ГЭСН|ФЕР)[ \\s _-]*(20\\d\\d)", probe)
+        if not m:
+            m = _re.search(r"(?:FSNB|SNB)[\s_-]*(20\d\d)", probe, _re.IGNORECASE)
+        if m:
+            info["name"] = "ФСНБ-" + m.group(1)
+        else:
+            return None
+    return info
+
+
+def _fsnb_format_label(info: dict) -> str:
+    """Метка вида «ФСНБ-2022, ред. 19» или «ФСНБ-2020»."""
+    import re as _re
+    name = (info.get("name") or "").strip()
+    m = _re.search(r"(20\d\d)", name)
+    base = f"ФСНБ-{m.group(1)}" if m else name
+    parts = [base] if base else []
+    addon = str(info.get("addon") or "").strip()
+    if addon:
+        m2 = _re.search(r"(\d+)", addon)
+        if m2 and len(m2.group(1)) <= 2:
+            parts.append(f"ред. {m2.group(1)}")
+        else:
+            parts.append(addon[:60])
+    elif info.get("reg_num"):
+        s = f"приказ №{str(info['reg_num']).strip()}"
+        if info.get("reg_date"):
+            s += f" от {info['reg_date']}"
+        parts.append(s[:60])
+    return ", ".join(parts)
+
+
+def _fsnb_label_from_bytes(filename: str, raw: bytes) -> "str | None":
+    """Определяет метку ФСНБ по содержимому загруженного файла сметы (.gge / .xml).
+    Архивы (.gsfx / .zip) не сканируются — по согласованию разбираем только gge."""
+    ext = Path(filename).suffix.lower()
+    if ext not in (".gge", ".xml") or len(raw) > _FSNB_FILE_MAX_BYTES:
+        return None
+    info = _fsnb_scan_xml(raw)
+    if info:
+        return _fsnb_format_label(info)
+    return None
+
+
 def _get_project_or_404(con: sqlite3.Connection, project_id: int) -> sqlite3.Row:
     row = con.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
     if row is None:
@@ -152,6 +234,7 @@ def _project_row(r: sqlite3.Row) -> dict:
         "price_zone": r["price_zone"],
         "address": r["address"],
         "created_at": r["created_at"],
+        "fsnb_label": r["fsnb_label"],
     }
 
 
@@ -255,6 +338,7 @@ async def upload_project_files(
         saved = 0
         skipped: List[str] = []
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        fsnb_labels: List[str] = []
 
         for f in files:
             fname = Path(f.filename or "").name
@@ -267,6 +351,13 @@ async def upload_project_files(
                 continue
             data = await f.read()
             (target_dir / fname).write_bytes(data)
+            # Определяем редакцию ФСНБ из реквизитов СНБ загруженных смет
+            try:
+                _lbl = _fsnb_label_from_bytes(fname, data)
+            except Exception:
+                _lbl = None
+            if _lbl and _lbl not in fsnb_labels:
+                fsnb_labels.append(_lbl)
             with _WRITE_LOCK:
                 con.execute(
                     "INSERT INTO project_files(project_id, filename, size, uploaded_at)"
@@ -278,6 +369,21 @@ async def upload_project_files(
                 con.commit()
             saved += 1
             _invalidate_package_cache(project_id)
+
+        if fsnb_labels:
+            _old = con.execute(
+                "SELECT fsnb_label FROM projects WHERE id=?", (project_id,)
+            ).fetchone()
+            merged = [x for x in ((_old["fsnb_label"] if _old else None) or "").split(" + ") if x]
+            for _lbl in fsnb_labels:
+                if _lbl not in merged:
+                    merged.append(_lbl)
+            with _WRITE_LOCK:
+                con.execute(
+                    "UPDATE projects SET fsnb_label=? WHERE id=?",
+                    (" + ".join(merged), project_id),
+                )
+                con.commit()
 
         rows = con.execute(
             "SELECT id, filename, size, uploaded_at FROM project_files"
@@ -321,7 +427,7 @@ async def delete_project_file(project_id: int, file_id: int):
     (_project_dir(project_id) / row["filename"]).unlink(missing_ok=True)
     return {"ok": True}
 
-_PARSER_CACHE_VERSION = "3.01.3"
+_PARSER_CACHE_VERSION = "3.01.4"
 
 
 def _package_cache_path(project_id: int) -> Path:

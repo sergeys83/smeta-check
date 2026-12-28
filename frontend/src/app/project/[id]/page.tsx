@@ -36,6 +36,8 @@ import {
   api,
   type AuditRule,
   type AuditResponse,
+  type OsrPriceEl,
+  type OsrPosition,
   type PackageDocument,
   type PzpRefDocument,
   type PzpSectionData,
@@ -46,6 +48,7 @@ import {
   type RimSection,
   type SsrChapter,
   type SsrTotals,
+  type VorLink,
 } from "@/lib/api";
 import { AuditDropzone } from "@/components/AuditDropzone";
 import { RulesSelector } from "@/components/RulesSelector";
@@ -257,6 +260,14 @@ export default function ProjectPage() {
               Проект: {project ? project.name : "…"}
               {project?.code && (
                 <span className="ml-2 font-mono text-sm text-slate-500">[{project.code}]</span>
+              )}
+              {project?.fsnb_label && (
+                <span
+                  className="ml-2 rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700"
+                  title="Сметно-нормативная база, определённая по загруженным сметам"
+                >
+                  {project.fsnb_label}
+                </span>
               )}
             </div>
           </div>
@@ -857,6 +868,340 @@ function fmtSize(bytes: number): string {
   return `${v.toLocaleString("ru-RU", { maximumFractionDigits: 1 })} ${units[i]}`;
 }
 
+/* ============ Вид ОСР (ObjectEstimate-3_01) ============ */
+
+function OsrMoneyRow({
+  label,
+  totals,
+  className,
+}: {
+  label: string;
+  totals?: OsrPriceEl | null;
+  className?: string;
+}) {
+  return (
+    <tr className={className}>
+      <td colSpan={3} className="border-b border-slate-100 px-2 py-1.5 font-semibold text-slate-800">
+        {label}
+      </td>
+      <td className="border-b border-slate-100 px-2 py-1.5 text-right tabular-nums">{fmt(totals?.building)}</td>
+      <td className="border-b border-slate-100 px-2 py-1.5 text-right tabular-nums">{fmt(totals?.mounting)}</td>
+      <td className="border-b border-slate-100 px-2 py-1.5 text-right tabular-nums">{fmt(totals?.equipment)}</td>
+      <td className="border-b border-slate-100 px-2 py-1.5 text-right tabular-nums">{fmt(totals?.other)}</td>
+      <td className="border-b border-slate-100 px-2 py-1.5 text-right font-semibold tabular-nums">{fmt(totals?.total)}</td>
+      <td />
+    </tr>
+  );
+}
+
+function OsrLinkedRows({ rows }: { rows?: OsrPosition[] }) {
+  if (!rows || rows.length === 0) return null;
+  return (
+    <>
+      {rows.map((r, i) => (
+        <tr key={i}>
+          <td className="border-b border-slate-50 px-2 py-1 text-xs text-slate-500">{r.num || i + 1}</td>
+          <td className="border-b border-slate-50 px-2 py-1 text-slate-900">{r.name || "—"}</td>
+          <td className="border-b border-slate-50 px-2 py-1 font-mono text-xs text-slate-600">{r.reason || "—"}</td>
+          <td className="border-b border-slate-50 px-2 py-1 text-right tabular-nums">{fmt(r.building)}</td>
+          <td className="border-b border-slate-50 px-2 py-1 text-right tabular-nums">{fmt(r.mounting)}</td>
+          <td className="border-b border-slate-50 px-2 py-1 text-right tabular-nums">{fmt(r.equipment)}</td>
+          <td className="border-b border-slate-50 px-2 py-1 text-right tabular-nums">{fmt(r.other)}</td>
+          <td className="border-b border-slate-50 px-2 py-1 text-right font-semibold tabular-nums">{fmt(r.total)}</td>
+          <td className="max-w-48 truncate border-b border-slate-50 px-2 py-1 text-xs text-slate-500" title={r.link}>
+            {r.link || ""}
+          </td>
+        </tr>
+      ))}
+    </>
+  );
+}
+
+function OsrView({ doc }: { doc: PackageDocument }) {
+  const osr = doc.osr;
+  if (!osr) return null;
+  const sub = osr.subtotals;
+  const pl = osr.price_level;
+  const sum = osr.summary;
+
+  return (
+    <>
+      {/* Шапка: уровень цен, регион, показатели объекта */}
+      <div className="mb-4 grid gap-3 md:grid-cols-3">
+        <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+          <div className="text-xs font-medium uppercase tracking-wide text-slate-400">Уровень цен</div>
+          <div className="mt-1 text-sm text-slate-900">
+            {pl?.year && <>{pl.year} год</>}
+            {pl?.quarter && <>, {pl.quarter} квартал — </>}
+            <b>{pl?.basic_price ? "базисный" : "текущий"}</b>
+          </div>
+          {(osr.created || osr.approved) && (
+            <div className="mt-0.5 text-xs text-slate-500">
+              {osr.created && <>Составлен: {osr.created}</>}
+              {osr.created && osr.approved && " · "}
+              {osr.approved && <>Утверждён: {osr.approved}</>}
+            </div>
+          )}
+        </div>
+        <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+          <div className="text-xs font-medium uppercase tracking-wide text-slate-400">Регион</div>
+          <div className="mt-1 text-sm text-slate-900">
+            {osr.region ? `${osr.region}${osr.sub_region ? `-${osr.sub_region}` : ""}` : "—"}
+          </div>
+          <div className="mt-0.5 text-xs text-slate-500">Регион / субрегион ФГИС ЦС</div>
+        </div>
+        <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+          <div className="text-xs font-medium uppercase tracking-wide text-slate-400">Показатели объекта</div>
+          <div className="mt-1 text-sm text-slate-900">
+            {osr.quantity ? (
+              <>
+                {fmt(osr.quantity)} {osr.quantity_unit || ""} × {fmt(osr.price_per_unit)} тыс. ={" "}
+                <b>{fmt(osr.quantity && osr.price_per_unit ? osr.quantity * osr.price_per_unit : undefined)}</b> тыс. руб.
+              </>
+            ) : (
+              "—"
+            )}
+          </div>
+        </div>
+      </div>
+
+      {osr.reason && (
+        <p className="mb-3 text-xs text-slate-500">
+          <span className="font-medium uppercase tracking-wide text-slate-400">Основание: </span>
+          {osr.reason}
+        </p>
+      )}
+
+      {/* Форма ОСР: позиции и итоги, графы 4–8 */}
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-sm">
+          <thead>
+            <tr className="text-left text-xs uppercase tracking-wide text-slate-500">
+              <th className="w-12 border-b border-slate-100 px-2 py-2">№</th>
+              <th className="border-b border-slate-100 px-2 py-2">Наименование</th>
+              <th className="w-44 border-b border-slate-100 px-2 py-2">Обоснование</th>
+              <th className="w-28 border-b border-slate-100 px-2 py-2 text-right">Строит. работы</th>
+              <th className="w-28 border-b border-slate-100 px-2 py-2 text-right">Монтажные работы</th>
+              <th className="w-28 border-b border-slate-100 px-2 py-2 text-right">Оборудование</th>
+              <th className="w-24 border-b border-slate-100 px-2 py-2 text-right">Прочие</th>
+              <th className="w-28 border-b border-slate-100 px-2 py-2 text-right">Всего</th>
+              <th className="w-48 border-b border-slate-100 px-2 py-2">Файл ЛСР</th>
+            </tr>
+          </thead>
+          <tbody>
+            {osr.positions.map((p, i) => (
+              <tr key={i}>
+                <td className="border-b border-slate-50 px-2 py-1.5 text-slate-900">{p.num || i + 1}</td>
+                <td className="border-b border-slate-50 px-2 py-1.5 text-slate-900">
+                  {p.row_type && p.row_type !== "ЛСР" && (
+                    <span className="mr-1.5 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                      {p.row_type}
+                    </span>
+                  )}
+                  {p.name || "—"}
+                </td>
+                <td className="border-b border-slate-50 px-2 py-1.5 font-mono text-xs text-slate-600">
+                  {p.reason || "—"}
+                </td>
+                <td className="border-b border-slate-50 px-2 py-1.5 text-right tabular-nums">{fmt(p.building)}</td>
+                <td className="border-b border-slate-50 px-2 py-1.5 text-right tabular-nums">{fmt(p.mounting)}</td>
+                <td className="border-b border-slate-50 px-2 py-1.5 text-right tabular-nums">{fmt(p.equipment)}</td>
+                <td className="border-b border-slate-50 px-2 py-1.5 text-right tabular-nums">{fmt(p.other)}</td>
+                <td className="border-b border-slate-50 px-2 py-1.5 text-right font-semibold tabular-nums">{fmt(p.total)}</td>
+                <td className="max-w-48 truncate border-b border-slate-50 px-2 py-1.5 text-xs text-slate-500" title={p.link}>
+                  {p.link || ""}
+                </td>
+              </tr>
+            ))}
+
+            <OsrMoneyRow label="Итого по локальным сметным расчетам (подраздел 1)" totals={sub.sub_summary_1} className="bg-slate-50" />
+            <OsrLinkedRows rows={sub.temp_buildings} />
+            <OsrMoneyRow label="Итого с временными зданиями и сооружениями (подраздел 2)" totals={sub.sub_summary_2} className="bg-slate-50" />
+            <OsrLinkedRows rows={sub.additions} />
+            <OsrMoneyRow label="Итого с дополнительными затратами (подраздел 3)" totals={sub.sub_summary_3} className="bg-slate-50" />
+            <OsrLinkedRows rows={sub.extra} />
+            <OsrMoneyRow label="Итого с прочими затратами (подраздел 4)" totals={sub.sub_summary_4} className="bg-slate-100" />
+            {sum && <OsrMoneyRow label="ВСЕГО по объектному сметному расчету" totals={sum} className="bg-emerald-50" />}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Подписи */}
+      {(osr.signatures ?? []).length > 0 && (
+        <PzSection title="Подписи">
+          <div className="grid gap-1 text-sm md:grid-cols-2">
+            {osr.signatures!.map((s, i) => (
+              <div key={i} className="text-slate-700">
+                <span className="text-xs uppercase tracking-wide text-slate-400">{s.role}</span>:{" "}
+                <b className="text-slate-900">{s.name}</b>
+                {s.position && ` — ${s.position}`}
+                {s.department && `, ${s.department}`}
+              </div>
+            ))}
+          </div>
+        </PzSection>
+      )}
+    </>
+  );
+}
+
+/* ============ Вид ВОР (QuantityTakeoff-3_01) ============ */
+
+const VOR_TYPE_TONE: Record<string, string> = {
+  "работа": "bg-sky-50 text-sky-700",
+  "оборудование": "bg-violet-50 text-violet-700",
+  "материал": "bg-amber-50 text-amber-700",
+  "машина": "bg-slate-100 text-slate-600",
+  "перевозка": "bg-teal-50 text-teal-700",
+  "прочее": "bg-slate-100 text-slate-600",
+};
+
+function VorTypeBadge({ type }: { type?: string }) {
+  if (!type) return null;
+  return (
+    <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${VOR_TYPE_TONE[type] ?? "bg-slate-100 text-slate-600"}`}>
+      {type}
+    </span>
+  );
+}
+
+function VorLinks({ links }: { links: VorLink[] }) {
+  if (!links || links.length === 0) return null;
+  return (
+    <div className="space-y-0.5">
+      {links.map((l, i) => (
+        <div key={i} className="text-[11px] leading-snug text-slate-500">
+          <span className="font-medium text-slate-600">{l.file || "—"}</span>
+          {l.page && <> · стр. {l.page}</>}
+          {l.page_desc && (
+            <div className="pl-2 text-slate-400" title={l.page_desc}>
+              {l.page_desc}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function VorView({ doc }: { doc: PackageDocument }) {
+  const vor = doc.vor;
+  if (!vor) return null;
+
+  return (
+    <>
+      {/* Шапка документа */}
+      <div className="mb-4 grid gap-3 md:grid-cols-3">
+        <div className="rounded-lg border border-slate-100 bg-slate-50 p-3 md:col-span-2">
+          <div className="text-xs font-medium uppercase tracking-wide text-slate-400">Объект</div>
+          <div className="mt-1 text-sm text-slate-900">{vor.object_name || doc.object_name || "—"}</div>
+          {vor.construction_name && (
+            <div className="mt-0.5 text-xs text-slate-500">Стройка: {vor.construction_name}</div>
+          )}
+        </div>
+        <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+          <div className="text-xs font-medium uppercase tracking-wide text-slate-400">Реквизиты</div>
+          <div className="mt-1 text-sm text-slate-900">
+            {vor.full_num || doc.full_num} {vor.date ? `· от ${vor.date}` : ""}
+          </div>
+        </div>
+      </div>
+
+      {vor.reason && (
+        <p className="mb-3 text-xs text-slate-500">
+          <span className="font-medium uppercase tracking-wide text-slate-400">Основание: </span>
+          {vor.reason}
+        </p>
+      )}
+
+      {(vor.files ?? []).length > 0 && (
+        <div className="mb-4 rounded-lg border border-slate-100 bg-white p-3">
+          <div className="text-xs font-medium uppercase tracking-wide text-slate-400">
+            Файлы обоснований (на них ссылаются позиции)
+          </div>
+          <ul className="mt-1 list-inside list-disc text-sm text-slate-800">
+            {vor.files!.map((f, i) => (
+              <li key={i}>{f.filename}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Разделы и позиции */}
+      <div className="space-y-4">
+        {(vor.sections ?? []).map((sec, si) => (
+          <div key={si}>
+            <h4 className="mb-1.5 text-sm font-semibold text-slate-800">
+              {sec.num ? <>Раздел {sec.num}. </> : null}
+              {sec.name}
+            </h4>
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-sm">
+                <thead>
+                  <tr className="text-left text-xs uppercase tracking-wide text-slate-500">
+                    <th className="w-12 border-b border-slate-100 px-2 py-2">№</th>
+                    <th className="w-28 border-b border-slate-100 px-2 py-2">Тип</th>
+                    <th className="border-b border-slate-100 px-2 py-2">Наименование</th>
+                    <th className="w-16 border-b border-slate-100 px-2 py-2">Ед.</th>
+                    <th className="w-28 border-b border-slate-100 px-2 py-2 text-right">Кол-во</th>
+                    <th className="w-72 border-b border-slate-100 px-2 py-2">Обоснование (лист/страница)</th>
+                    <th className="w-56 border-b border-slate-100 px-2 py-2">Комментарий</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sec.items.map((it, i) => (
+                    <tr
+                      key={i}
+                      className={it.is_sub_resource ? "bg-slate-50/60 text-xs text-slate-600" : "text-slate-900"}
+                    >
+                      <td className="border-b border-slate-50 px-2 py-1.5">
+                        {it.is_sub_resource ? <span className="pl-2 text-slate-400">↳ {it.num}</span> : it.num || i + 1}
+                      </td>
+                      <td className="border-b border-slate-50 px-2 py-1.5">
+                        <VorTypeBadge type={it.type} />
+                      </td>
+                      <td className="border-b border-slate-50 px-2 py-1.5">{it.name || "—"}</td>
+                      <td className="border-b border-slate-50 px-2 py-1.5">{it.unit || "—"}</td>
+                      <td className="border-b border-slate-50 px-2 py-1.5 text-right tabular-nums">
+                        {fmt(it.qty)}
+                        {it.formula && it.formula !== String(it.qty) && (
+                          <div className="text-[10px] text-slate-400">= {it.formula}</div>
+                        )}
+                      </td>
+                      <td className="border-b border-slate-50 px-2 py-1.5">
+                        {!it.is_sub_resource && <VorLinks links={it.raw_links ?? it.linked_files ?? []} />}
+                      </td>
+                      <td className="border-b border-slate-50 px-2 py-1.5 text-xs text-slate-500">{it.comment || ""}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ))}
+        {(vor.sections ?? []).length === 0 && (
+          <p className="text-sm italic text-slate-500">Разделы в документе не распознаны.</p>
+        )}
+      </div>
+
+      {/* Подписи */}
+      {(vor.signatures ?? []).length > 0 && (
+        <PzSection title="Подписи">
+          <div className="grid gap-1 text-sm md:grid-cols-2">
+            {vor.signatures!.map((s, i) => (
+              <div key={i} className="text-slate-700">
+                <span className="text-xs uppercase tracking-wide text-slate-400">{s.role}</span>:{" "}
+                <b className="text-slate-900">{s.name}</b>
+                {s.position && ` — ${s.position}`}
+              </div>
+            ))}
+          </div>
+        </PzSection>
+      )}
+    </>
+  );
+}
+
 function DocumentView({ doc }: { doc: PackageDocument }) {
   const costs = doc.costs;
   const items = doc.items ?? [];
@@ -887,6 +1232,10 @@ function DocumentView({ doc }: { doc: PackageDocument }) {
 
       {doc.doc_type === "КА" && <KacView doc={doc} />}
 
+      {doc.doc_type === "ОСР" && doc.osr && <OsrView doc={doc} />}
+
+      {doc.doc_type === "ВОР" && <VorView doc={doc} />}
+
       {doc.ssr && <SsrssView doc={doc} />}
 
       {!doc.ssr && doc.rim && <LsrRimView doc={doc} />}
@@ -902,7 +1251,12 @@ function DocumentView({ doc }: { doc: PackageDocument }) {
         </div>
       )}
 
-      {!doc.ssr && !doc.rim && doc.doc_type !== "КА" && items.length > 0 ? (
+      {!doc.ssr &&
+      !doc.rim &&
+      doc.doc_type !== "КА" &&
+      !doc.osr &&
+      doc.doc_type !== "ВОР" &&
+      items.length > 0 ? (
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-sm">
             <thead>
@@ -943,7 +1297,9 @@ function DocumentView({ doc }: { doc: PackageDocument }) {
         !doc.ssr &&
         !doc.rim &&
         doc.doc_type !== "ПЗ проектная" &&
-        doc.doc_type !== "КА" && (
+        doc.doc_type !== "КА" &&
+        !doc.osr &&
+        doc.doc_type !== "ВОР" && (
           <p className="text-sm italic text-slate-500">Позиции в документе не распознаны.</p>
         )
       )}

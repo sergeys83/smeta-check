@@ -2187,19 +2187,30 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
             if f_id and f_name:
                 files_by_id[f_id] = f_name
 
-        items = []
-        for work in root.xpath(".//*[local-name()='Works']/*[local-name()='Work']"):
+        vor_date = _extract_tdate(_find_first(root, "./*[local-name()='Date']"))
+        vor_signatures = [
+            {
+                "role": "Составил" if etree.QName(sig).localname == "Composer" else "Проверил",
+                "name": _txt(sig, "./*[local-name()='Name']"),
+                "position": _txt(sig, "./*[local-name()='Position']"),
+            }
+            for sig in root.xpath("./*[local-name()='Signatures']/*")
+        ]
+
+        def _parse_vor_work(work):
             work_links = []
             raw_links = []
             for lnk in work.xpath("./*[local-name()='Links']/*[local-name()='Link']"):
                 f_id = _txt(lnk, "./*[local-name()='FileID']")
                 page = _txt(lnk, "./*[local-name()='PageNumber']")
+                page_desc = _txt(lnk, "./*[local-name()='PageDescription']")
                 f_name = files_by_id.get(f_id, "")
-                raw_links.append({"file_id": f_id, "file": f_name, "page": page})
+                raw_links.append({
+                    "file_id": f_id, "file": f_name, "page": page, "page_desc": page_desc,
+                })
                 if f_name:
-                    work_links.append({"file": f_name, "page": page})
-
-            items.append({
+                    work_links.append({"file": f_name, "page": page, "page_desc": page_desc})
+            return {
                 "num": _txt(work, "./*[local-name()='Num']"),
                 "type": _txt(work, "./*[local-name()='Type']", "работа"),
                 "name": _txt(work, "./*[local-name()='Name']"),
@@ -2209,19 +2220,46 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
                 "linked_files": work_links,
                 "raw_links": raw_links,
                 "is_sub_resource": False,
+                "comment": _txt(work, "./*[local-name()='Comment']"),
+            }
+
+        def _parse_vor_resource(res):
+            return {
+                "num": _txt(res, "./*[local-name()='Num']"),
+                "type": _txt(res, "./*[local-name()='Type']", "материал"),
+                "name": _txt(res, "./*[local-name()='Name']"),
+                "unit": _txt(res, "./*[local-name()='Unit']"),
+                "qty": _flt(_txt(res, "./*[local-name()='Quantity']")),
+                "formula": _txt(res, "./*[local-name()='QuantityFormula']"),
+                "linked_files": [],
+                "raw_links": [],
+                "is_sub_resource": True,
+            }
+
+        items = []
+        vor_sections = []
+        sec_nodes = root.xpath("./*[local-name()='Sections']/*[local-name()='Section']")
+        for s_idx, sec in enumerate(sec_nodes, start=1):
+            sec_items = []
+            for work in sec.xpath("./*[local-name()='Works']/*[local-name()='Work']"):
+                w = _parse_vor_work(work)
+                items.append(w)
+                sec_items.append(w)
+                for res in work.xpath("./*[local-name()='Resources']/*[local-name()='Resource']"):
+                    r = _parse_vor_resource(res)
+                    items.append(r)
+                    sec_items.append(r)
+            vor_sections.append({
+                "num": _txt(sec, "./*[local-name()='Num']") or str(s_idx),
+                "name": _txt(sec, "./*[local-name()='Name']"),
+                "items": sec_items,
             })
-            for res in work.xpath("./*[local-name()='Resources']/*[local-name()='Resource']"):
-                items.append({
-                    "num": _txt(res, "./*[local-name()='Num']"),
-                    "type": _txt(res, "./*[local-name()='Type']", "материал"),
-                    "name": _txt(res, "./*[local-name()='Name']"),
-                    "unit": _txt(res, "./*[local-name()='Unit']"),
-                    "qty": _flt(_txt(res, "./*[local-name()='Quantity']")),
-                    "formula": _txt(res, "./*[local-name()='QuantityFormula']"),
-                    "linked_files": [],
-                    "raw_links": [],
-                    "is_sub_resource": True,
-                })
+        if not sec_nodes:
+            # запасной путь: разделов нет — плоский список работ
+            for work in root.xpath(".//*[local-name()='Works']/*[local-name()='Work']"):
+                items.append(_parse_vor_work(work))
+                for res in work.xpath("./*[local-name()='Resources']/*[local-name()='Resource']"):
+                    items.append(_parse_vor_resource(res))
 
         return {
             "doc_type": "ВОР",
@@ -2235,6 +2273,16 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
             **header_meta,
             "file_entries": file_entries,
             "linked_files": list(files_by_id.values()),
+            "vor": {
+                "full_num": full_num,
+                "reason": reason_doc,
+                "construction_name": construction_name,
+                "object_name": object_name,
+                "date": vor_date,
+                "signatures": vor_signatures,
+                "files": file_entries,
+                "sections": vor_sections,
+            },
             "items": items,
         }
 
@@ -2598,6 +2646,56 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
             "sub_summary_4": _osr_price_el(_find_first(obj_node, "./*[local-name()='SubSummary4']")),
             "quantity": _flt(_txt(obj_node, "./*[local-name()='Quantity']")),
             "price_per_unit": _flt(_txt(obj_node, "./*[local-name()='PricePerUnit']")),
+        }
+
+        # Выходная форма ОСР (ObjectEstimate-3_01): шапка, позиции (ЛСР/ОСР),
+        # итоги, показатели объекта, подписи. Правила (CC/CALC) работают
+        # по прежним полям osr_subtotals / items.
+        _osr_summary_node = _find_first(
+            obj_node, "./*[local-name()='Summary']"
+        ) or _find_first(root, "./*[local-name()='Summary']")
+        _osr_price_level_node = _find_first(
+            obj_node, "./*[local-name()='PriceLevel']"
+        ) or _find_first(root, "./*[local-name()='PriceLevel']")
+        _row_type_map = {
+            "LocalEstimate": "ЛСР",
+            "ObjectEstimate": "ОСР",
+            "Calculation": "Расчет",
+            "Addition": "Дополнение",
+        }
+        _osr_positions = []
+        for _tag, _row_type in _row_type_map.items():
+            for _r in obj_node.xpath(f"./*[local-name()='{_tag}']"):
+                _d = _osr_price_el(_r) or {}
+                _d.update({
+                    "row_type": _row_type,
+                    "num": _txt(_r, "./*[local-name()='Num']"),
+                    "name": _txt(_r, "./*[local-name()='Name']"),
+                    "reason": _txt(_r, "./*[local-name()='Reason']"),
+                    "link": _txt(_r, "./*[local-name()='Link']"),
+                })
+                _osr_positions.append(_d)
+
+        result["osr"] = {
+            "num": _txt(obj_node, "./*[local-name()='Num']") or _txt(root, "./*[local-name()='Num']"),
+            "name": _txt(obj_node, "./*[local-name()='Name']") or _txt(root, "./*[local-name()='Name']"),
+            "region": _txt(obj_node, "./*[local-name()='Region']"),
+            "sub_region": _txt(obj_node, "./*[local-name()='SubRegion']"),
+            "reason": _txt(obj_node, "./*[local-name()='Reason']") or reason_doc,
+            "quantity": _flt(_txt(obj_node, "./*[local-name()='Quantity']")),
+            "price_per_unit": _flt(_txt(obj_node, "./*[local-name()='PricePerUnit']")),
+            "quantity_unit": _txt(obj_node, "./*[local-name()='QuantityUnit']"),
+            "created": _extract_tdate(_find_first(obj_node, "./*[local-name()='Created']")),
+            "approved": _extract_tdate(_find_first(obj_node, "./*[local-name()='Approved']")),
+            "price_level": {
+                "year": _txt(_osr_price_level_node, "./*[local-name()='Year']"),
+                "quarter": _txt(_osr_price_level_node, "./*[local-name()='Quarter']"),
+                "basic_price": basic_flag == "true",
+            },
+            "summary": _osr_price_el(_osr_summary_node),
+            "positions": _osr_positions,
+            "subtotals": result["osr_subtotals"],
+            "signatures": _parse_ssrss_signatures(obj_node) or _parse_ssrss_signatures(root),
         }
         # Выходная форма ССРСС: шапка, главы 1-14, итого по главам, всего по расчету, подписи.
         # Правила (CC-01/CC-05) продолжают работать по плоскому списку items.

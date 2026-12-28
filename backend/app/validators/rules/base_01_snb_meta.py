@@ -4,13 +4,13 @@ from app.validators.engine import register_rule, AuditIssue
 from app.services.fsnb_service import DB_PATH, DB_2020_PATH
 import sqlite3
 
-STAGE = "Сверка с Базой"
-GROUP = "Проверка типа, номера и даты СНБ в XML-файле"
+STAGE = "Этап 1. Аудит нормативной базы и состава сметных позиций"
+GROUP = "Контроль параметров нормативной базы и уровня цен в XML"
 
 
 @register_rule(
     code="BASE-01-01",
-    name="В смете использованы недопустимые индексы",
+    name="Контроль корректности индексов пересчета под выбранный метод расчета",
     stage=STAGE,
     group=GROUP,
 )
@@ -42,7 +42,7 @@ def base_01_01_invalid_indices(package: dict, ctx: dict) -> List[AuditIssue]:
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="В смете использованы недопустимые индексы",
+                            check_name="Контроль корректности индексов пересчета под выбранный метод расчета",
                             description=(
                                 f"В позиции {pos} ({code}) ЛСР ({lsr_num}) указано отрицательное значение "
                                 f"индекса «{idx_name}» = {idx_val}."
@@ -62,7 +62,7 @@ def base_01_01_invalid_indices(package: dict, ctx: dict) -> List[AuditIssue]:
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="В смете использованы недопустимые индексы",
+                            check_name="Контроль корректности индексов пересчета под выбранный метод расчета",
                             description=(
                                 f"В позиции {pos} ({code}) ЛСР ({lsr_num}), составленной ресурсно-индексным методом (РИМ), "
                                 f"применен базисно-индексный коэффициент «{idx_name}» = {idx_val}."
@@ -77,7 +77,7 @@ def base_01_01_invalid_indices(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-01-02",
-    name="Определение редакции СНБ",
+    name="Идентификация сметно-нормативной базы и дополнений ФСНБ",
     stage=STAGE,
     group=GROUP,
 )
@@ -103,7 +103,7 @@ def base_01_02_snb_edition(package: dict, ctx: dict) -> List[AuditIssue]:
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position="",
-                    check_name="Определение редакции СНБ",
+                    check_name="Идентификация сметно-нормативной базы и дополнений ФСНБ",
                     description=(
                         f"В XML-файле ЛСР ({lsr_num}) не заполнены реквизиты сметно-нормативной базы "
                         f"(наименование, номер дополнения/приказа и дата)."
@@ -129,7 +129,7 @@ def base_01_02_snb_edition(package: dict, ctx: dict) -> List[AuditIssue]:
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position="",
-                    check_name="Определение редакции СНБ",
+                    check_name="Идентификация сметно-нормативной базы и дополнений ФСНБ",
                     description=(
                         f"В ЛСР ({lsr_num}) одновременно использованы нормативы разных редакций СНБ (ГЭСН и ФЕР)."
                     ),
@@ -157,7 +157,7 @@ def base_01_02_snb_edition(package: dict, ctx: dict) -> List[AuditIssue]:
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position="",
-                            check_name="Определение редакции СНБ",
+                            check_name="Идентификация сметно-нормативной базы и дополнений ФСНБ",
                             description=(
                                 f"В ЛСР ({lsr_num}) указано дополнение №{addon_num} ФСНБ-2022, "
                                 f"которое отсутствует среди проиндексированных дополнений базы."
@@ -177,7 +177,7 @@ def base_01_02_snb_edition(package: dict, ctx: dict) -> List[AuditIssue]:
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position="",
-                    check_name="Определение редакции СНБ",
+                    check_name="Идентификация сметно-нормативной базы и дополнений ФСНБ",
                     description=f"ЛСР ({lsr_num}) составлена в базе ФСНБ-2020, но файл fsnb2020.db не проиндексирован.",
                     expected="Проиндексированная база ФСНБ-2020",
                     actual="База fsnb2020.db не найдена",
@@ -188,7 +188,7 @@ def base_01_02_snb_edition(package: dict, ctx: dict) -> List[AuditIssue]:
     return issues
 @register_rule(
     code="BASE-01-03",
-    name="Проверка соответствия даты базисного уровня цен редакции ФСНБ",
+    name="Соответствие базисного уровня цен выбранной редакции ФСНБ",
     stage=STAGE,
     group=GROUP,
 )
@@ -238,7 +238,7 @@ def base_01_03_base_price_level_date(package: dict, ctx: dict) -> List[AuditIssu
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position="Заголовок ЛСР",
-                    check_name="Проверка соответствия даты базисного уровня цен редакции ФСНБ",
+                    check_name="Соответствие базисного уровня цен выбранной редакции ФСНБ",
                     description=(
                         f"В XML-файле ЛСР ({lsr_num}), составленной в {snb_label}, "
                         f"не заполнена дата базисного уровня цен (<PriceLevelBase>)."
@@ -258,7 +258,7 @@ def base_01_03_base_price_level_date(package: dict, ctx: dict) -> List[AuditIssu
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position="Заголовок ЛСР",
-                    check_name="Проверка соответствия даты базисного уровня цен редакции ФСНБ",
+                    check_name="Соответствие базисного уровня цен выбранной редакции ФСНБ",
                     description=(
                         f"В ЛСР ({lsr_num}), составленной в {snb_label}, указан некорректный год "
                         f"базисного уровня цен «{raw_base_date or raw_base_year}»."

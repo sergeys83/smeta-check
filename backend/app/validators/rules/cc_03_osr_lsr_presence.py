@@ -2,8 +2,8 @@ import re
 from typing import List, Tuple
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Перекрестные проверки"
-GROUP = "Проверка наличия ЛСР (по номерам), указанных в ОСР"
+STAGE = "Этап 3. Междокументный аудит сметного пакета"
+GROUP = "Сверка перечня локальных смет в составе объектных расчетов (ОСР)"
 
 
 def _detect_kind(*parts: str) -> str:
@@ -35,7 +35,7 @@ def _item_key(item: dict, parent_kind: str) -> Tuple[str, str]:
 
 @register_rule(
     code="CC-03-01",
-    name="Проверка наличия ЛСР, указанного в ОСР",
+    name="Наличие в пакете всех файлов ЛСР, перечисленных в ОСР",
     stage=STAGE,
     group=GROUP,
 )
@@ -67,7 +67,7 @@ def check_lsr_from_osr_in_package(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ОСР",
                         smeta_num=osr["full_num"],
                         position=str(item.get("num", "")),
-                        check_name=GROUP,
+                        check_name="Наличие в пакете всех файлов ЛСР, перечисленных в ОСР",
                         description=f"ЛСР ({s_num}{suffix}), указанный в ОСР ({osr['full_num']}), отсутствует в проверяемом пакете сметной документации",
                         expected=f"{s_num}{suffix}",
                         actual="-",
@@ -79,7 +79,7 @@ def check_lsr_from_osr_in_package(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CC-03-02",
-    name="Проверка наличия повторяющихся ЛСР, указанного в ОСР",
+    name="Отсутствие повторного включения одного ЛСР в рамках одного ОСР",
     stage=STAGE,
     group=GROUP,
 )
@@ -102,7 +102,7 @@ def check_duplicate_lsr_in_osr(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ОСР",
                         smeta_num=osr["full_num"],
                         position=str(item.get("num", "")),
-                        check_name=GROUP,
+                        check_name="Отсутствие повторного включения одного ЛСР в рамках одного ОСР",
                         description=f"В ОСР ({osr['full_num']}) повторно указан ЛСР ({key[0]}) (ранее в позиции {seen[key]})",
                         expected="Уникальный номер ЛСР",
                         actual=key[0],
@@ -115,7 +115,7 @@ def check_duplicate_lsr_in_osr(package: dict, ctx: dict) -> List[AuditIssue]:
     
 @register_rule(
     code="CC-03-03",
-    name="Проверка включения загруженных ЛСР в объектные сметные расчеты (ОСР)",
+    name="Включение всех загруженных ЛСР объекта в соответствующий ОСР",
     stage=STAGE,
     group=GROUP,
 )
@@ -156,7 +156,7 @@ def check_loaded_lsr_included_in_osr(package: dict, ctx: dict) -> List[AuditIssu
                     filename=lsr["filename"],
                     doc_type="ЛСР",
                     smeta_num=lsr.get("full_num", ""),
-                    check_name="Проверка включения загруженных ЛСР в объектные сметные расчеты (ОСР)",
+                    check_name="Включение всех загруженных ЛСР объекта в соответствующий ОСР",
                     description=f"Загруженный ЛСР ({lsr.get('full_num', s_num)}) не включен в ОСР ({parent_osr}).",
                     expected=f"Наличие {s_num} в ОСР {parent_osr}",
                     actual="Не включен в ОСР",
@@ -168,7 +168,7 @@ def check_loaded_lsr_included_in_osr(package: dict, ctx: dict) -> List[AuditIssu
 
 @register_rule(
     code="CC-03-04",
-    name="Проверка отсутствия дублирования ЛСР в разных ОСР пакета",
+    name="Исключение двойного учета одного ЛСР в нескольких ОСР пакета",
     stage=STAGE,
     group=GROUP,
 )
@@ -193,7 +193,7 @@ def check_lsr_unique_across_all_osr(package: dict, ctx: dict) -> List[AuditIssue
                         doc_type="ОСР",
                         smeta_num=osr_num,
                         position=str(item.get("num", "")),
-                        check_name="Проверка отсутствия дублирования ЛСР в разных ОСР пакета",
+                        check_name="Исключение двойного учета одного ЛСР в нескольких ОСР пакета",
                         description=(
                             f"ЛСР ({key[0]}) включен в ОСР ({osr_num}), но ранее уже учтен "
                             f"в другом ОСР ({seen_global[key]})."

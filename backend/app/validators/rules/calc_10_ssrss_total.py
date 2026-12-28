@@ -31,8 +31,8 @@ from datetime import datetime
 from typing import Dict, List, Optional
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Этап 3. Проверка расчетов"
-GROUP = "Проверка расчетов итогов по главам ССРСС"
+STAGE = "Этап 2. Математический и индексный аудит расчетов"
+GROUP = "Сводный баланс глав ССРСС, накопительных итогов и ставки НДС"
 
 RUB_TOLERANCE = 0.02
 DATE_ISO_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})")
@@ -350,7 +350,7 @@ def calc_10_06_ssrss_grand_total(package: dict, ctx: dict) -> List[AuditIssue]:
 # ==============================================================================
 @register_rule(
     code="CALC-10-07",
-    name="Проверка соответствия средств на покрытие затрат по уплате НДС",
+    name="Проверка арифметики начисления НДС от налогооблагаемой базы в ССРСС",
     stage=STAGE,
     group=GROUP,
 )
@@ -387,7 +387,7 @@ def calc_10_07_ssrss_vat_calculation(package: dict, ctx: dict) -> List[AuditIssu
                                 doc_type="ССРСС",
                                 smeta_num=ssr_num,
                                 position=f"{pos_label}, строка НДС",
-                                check_name="Проверка соответствия средств на покрытие затрат по уплате НДС",
+                                check_name="Проверка арифметики начисления НДС от налогооблагаемой базы в ССРСС",
                                 description=(
                                     f"В ССРСС ({ssr_num}) сумма средств на покрытие затрат по уплате НДС "
                                     f"({row_tot:.2f} тыс. руб.) не соответствует {vat_rate:g}% от налогооблагаемой "
@@ -408,7 +408,7 @@ def calc_10_07_ssrss_vat_calculation(package: dict, ctx: dict) -> List[AuditIssu
 # ==============================================================================
 @register_rule(
     code="CALC-10-08",
-    name="Проверка соответствия ставки НДС с датой акта приема-передачи сметной документации",
+    name="Контроль ставки НДС на дату акта приема-передачи (20% / 22% по НК РФ)",
     stage=STAGE,
     group=GROUP,
 )
@@ -448,7 +448,7 @@ def calc_10_08_ssrss_vat_rate_vs_act_date(package: dict, ctx: dict) -> List[Audi
                         doc_type="ССРСС",
                         smeta_num=ssr_num,
                         position=f"{pos_label}, строка НДС",
-                        check_name="Проверка соответствия ставки НДС с датой акта приема-передачи сметной документации",
+                        check_name="Контроль ставки НДС на дату акта приема-передачи (20% / 22% по НК РФ)",
                         description=(
                             f"В ССРСС ({ssr_num}) применена ставка НДС {actual_rate:g}%, что не соответствует "
                             f"дате акта приема-передачи сметной документации ({act_dt.strftime('%d.%m.%Y')})."

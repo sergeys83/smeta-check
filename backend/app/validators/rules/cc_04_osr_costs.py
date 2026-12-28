@@ -2,7 +2,7 @@ import re
 from typing import Dict, List, Optional, Tuple
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Перекрестные проверки"
+STAGE = "Этап 3. Междокументный аудит сметного пакета"
 GROUP = "Проверка в ОСР показателей величины сметной стоимости в целом и в разрезе видов затрат"
 
 
@@ -117,7 +117,7 @@ def _compare_osr_cost(package: dict, cost_key: str, cost_label: str, rule_code: 
 
 @register_rule(
     code="CC-04-01",
-    name="Проверка итоговой сметной стоимости в позиции ОСР",
+    name="Сверка итоговой стоимости ЛСР с графой 8 (Всего) позиции ОСР",
     stage=STAGE,
     group=GROUP,
 )
@@ -127,7 +127,7 @@ def cc_04_01_osr_total(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CC-04-02",
-    name="Проверка сметной стоимости монтажных работ в позиции ОСР",
+    name="Сверка стоимости строительных работ ЛСР с графой 4 ОСР",
     stage=STAGE,
     group=GROUP,
 )
@@ -137,7 +137,7 @@ def cc_04_02_osr_mounting(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CC-04-03",
-    name="Проверка сметной стоимости оборудования в позиции ОСР",
+    name="Сверка стоимости монтажных работ ЛСР с графой 5 ОСР",
     stage=STAGE,
     group=GROUP,
 )
@@ -147,7 +147,7 @@ def cc_04_03_osr_equipment(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CC-04-04",
-    name="Проверка сметной стоимости прочих затрат в позиции ОСР",
+    name="Сверка стоимости оборудования ЛСР с графой 6 ОСР",
     stage=STAGE,
     group=GROUP,
 )
@@ -157,7 +157,7 @@ def cc_04_04_osr_other(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CC-04-05",
-    name="Проверка сметной стоимости строительных работ в позиции ОСР",
+    name="Сверка стоимости прочих затрат ЛСР с графой 7 ОСР",
     stage=STAGE,
     group=GROUP,
 )

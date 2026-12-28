@@ -92,7 +92,7 @@ def _short_num(raw_num: str, filename: str) -> str:
 def _get_tag_value(parent: etree._Element | None, tag_name: str, price_kind: str = "current", allow_plain_for_base: bool = False) -> float:
     if parent is None:
         return 0.0
-    price_tags = ("PriceBase",) if price_kind == "base" else ("PriceCurrent", "PriceCur")
+    price_tags = ("PriceBase", "TotalBase") if price_kind == "base" else ("PriceCurrent", "PriceCur", "TotalCur")
     nodes = parent.xpath(f".//*[local-name()='{tag_name}']")
     for node in nodes:
         for p_tag in price_tags:
@@ -114,6 +114,7 @@ def _get_tag_value(parent: etree._Element | None, tag_name: str, price_kind: str
         if node.text and node.text.strip():
             return _flt(node.text)
     return 0.0
+
 
 
 

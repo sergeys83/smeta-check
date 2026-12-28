@@ -6,8 +6,8 @@
 from typing import List
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Этап 3. Проверка расчетов"
-GROUP = "Проверка расчета общих итогов ССРСС"
+STAGE = "Этап 2. Математический и индексный аудит расчетов"
+GROUP = "Финальный вертикальный и горизонтальный баланс ССРСС"
 
 RUB_TOLERANCE = 0.02
 

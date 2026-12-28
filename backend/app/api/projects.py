@@ -106,6 +106,33 @@ def init_projects_db() -> None:
     finally:
         con.close()
 
+def _recompute_project_fsnb_label(con: sqlite3.Connection, project_id: int) -> None:
+    """Пересчитывает fsnb_label строго по актуальным файлам проекта на диске."""
+    rows = con.execute(
+        "SELECT filename FROM project_files WHERE project_id=? ORDER BY filename",
+        (project_id,),
+    ).fetchall()
+    target_dir = _project_dir(project_id)
+    labels: List[str] = []
+    for r in rows:
+        fpath = target_dir / r["filename"]
+        if not fpath.exists():
+            continue
+        try:
+            lbl = _fsnb_label_from_bytes(r["filename"], fpath.read_bytes())
+        except Exception:
+            lbl = None
+        if lbl and lbl not in labels:
+            labels.append(lbl)
+
+    new_label = " + ".join(labels) if labels else None
+    with _WRITE_LOCK:
+        con.execute(
+            "UPDATE projects SET fsnb_label=? WHERE id=?",
+            (new_label, project_id),
+        )
+        con.commit()
+
 
 def _project_dir(project_id: int) -> Path:
     base = Path(settings.LOCAL_STORAGE_PATH) / "projects" / str(project_id)
@@ -116,10 +143,35 @@ def _project_dir(project_id: int) -> Path:
 _FSNB_XML_SCAN_LIMIT = 5        # сколько XML внутри архива проверяем на реквизиты СНБ
 _FSNB_FILE_MAX_BYTES = 30 * 1024 * 1024  # не сканируем файлы больше 30 МБ
 
+_FSNB_2020_REG_MAP = {
+    "356": ("базовая ред.", "876/пр"),
+    "359": ("доп. 1", "172/пр"),
+    "363": ("доп. 2", "294/пр"),
+    "365": ("доп. 3", "352/пр"),
+    "369": ("доп. 4", "636/пр"),
+    "373": ("доп. 5", "51/пр"),
+    "381": ("доп. 6", "321/пр"),
+    "385": ("доп. 7", "408/пр"),
+    "390": ("доп. 8", "746/пр"),
+    "394": ("доп. 9", "962/пр"),
+}
+
+_FSNB_2020_ORDER_MAP = [
+    ("962/пр", "доп. 9"),
+    ("746/пр", "доп. 8"),
+    ("408/пр", "доп. 7"),
+    ("321/пр", "доп. 6"),
+    ("51/пр", "доп. 5"),
+    ("636/пр", "доп. 4"),
+    ("352/пр", "доп. 3"),
+    ("294/пр", "доп. 2"),
+    ("172/пр", "доп. 1"),
+    ("876/пр", "базовая ред."),
+]
+
 
 def _fsnb_scan_xml(xml_bytes: bytes) -> "dict | None":
-    """Лёгкий поиск реквизитов сметно-нормативной базы в XML
-    (.gge ЛСР: Legal/Main или SNB; .gsfx ГРАНД: любой признак ФСНБ-ГГГГ)."""
+    """Лёгкий поиск реквизитов сметно-нормативной базы в XML."""
     import re as _re
     from lxml import etree as _etree
 
@@ -128,7 +180,7 @@ def _fsnb_scan_xml(xml_bytes: bytes) -> "dict | None":
     except Exception:
         root = None
 
-    info = {"name": "", "reg_num": "", "reg_date": "", "addon": ""}
+    info = {"name": "", "reg_num": "", "reg_date": "", "addon": "", "schema": ""}
 
     def _t(node, tag: str) -> str:
         if node is None:
@@ -138,6 +190,7 @@ def _fsnb_scan_xml(xml_bytes: bytes) -> "dict | None":
 
     main = None
     if root is not None:
+        info["schema"] = str(root.attrib.get("{http://w3.org}noNamespaceSchemaLocation") or "")
         found = root.xpath(".//*[local-name()='Legal']/*[local-name()='Main']")
         if not found:
             found = root.xpath(".//*[local-name()='SNB']")
@@ -149,9 +202,8 @@ def _fsnb_scan_xml(xml_bytes: bytes) -> "dict | None":
         info["addon"] = _t(main, "Orders") or _t(main, "Addon")
 
     if not info["name"]:
-        # запасной признак: упоминание ФСНБ/СНБ/ГЭСН с годом в тексте XML
         probe = xml_bytes[:2_000_000].decode("utf-8", errors="ignore")
-        m = _re.search("(?:ФСНБ|СНБ|ГЭСН|ФЕР)[ \\s _-]*(20\\d\\d)", probe)
+        m = _re.search(r"(?:ФСНБ|СНБ|ГЭСН|ФЕР)[\s\u00a0_-]*(20\d\d)", probe)
         if not m:
             m = _re.search(r"(?:FSNB|SNB)[\s_-]*(20\d\d)", probe, _re.IGNORECASE)
         if m:
@@ -162,25 +214,54 @@ def _fsnb_scan_xml(xml_bytes: bytes) -> "dict | None":
 
 
 def _fsnb_format_label(info: dict) -> str:
-    """Метка вида «ФСНБ-2022, ред. 19» или «ФСНБ-2020»."""
+    """Формирует корректную метку вида «ФСНБ-2020, доп. 9 (пр. № 962/пр)» или «ФСНБ-2022, доп. 15»."""
     import re as _re
+
     name = (info.get("name") or "").strip()
-    m = _re.search(r"(20\d\d)", name)
-    base = f"ФСНБ-{m.group(1)}" if m else name
-    parts = [base] if base else []
+    reg_num = str(info.get("reg_num") or "").strip()
     addon = str(info.get("addon") or "").strip()
-    if addon:
-        m2 = _re.search(r"(\d+)", addon)
-        if m2 and len(m2.group(1)) <= 2:
-            parts.append(f"ред. {m2.group(1)}")
-        else:
-            parts.append(addon[:60])
-    elif info.get("reg_num"):
-        s = f"приказ №{str(info['reg_num']).strip()}"
-        if info.get("reg_date"):
-            s += f" от {info['reg_date']}"
-        parts.append(s[:60])
-    return ", ".join(parts)
+    schema = str(info.get("schema") or "")
+    combined_text = f"{name} {addon}"
+
+    # 1. Проверяем принадлежность к ФСНБ-2020 (приказ 876/пр от 26.12.2019 и дополнения 1–9)
+    is_2020 = (
+        "876/пр" in combined_text
+        or "ФСНБ-2020" in combined_text
+        or "2019" in name
+        or "2020" in name
+        or reg_num in _FSNB_2020_REG_MAP
+        or "BaseIndexMethod" in schema
+    )
+    if is_2020:
+        if reg_num in _FSNB_2020_REG_MAP:
+            addon_lbl, order_num = _FSNB_2020_REG_MAP[reg_num]
+            return f"ФСНБ-2020, {addon_lbl} (пр. № {order_num})"
+        for order_num, addon_lbl in _FSNB_2020_ORDER_MAP:
+            if order_num in combined_text:
+                return f"ФСНБ-2020, {addon_lbl} (пр. № {order_num})"
+        return "ФСНБ-2020"
+
+    # 2. ФСНБ-2022 и более поздние базы
+    m = _re.search(r"(202[2-9]|203\d)", name)
+    base = f"ФСНБ-{m.group(1)}" if m else "ФСНБ-2022"
+
+    # Ищем явное указание на дополнение/изменение («доп. 15», «изм. 12», «ред. 15»), а не день месяца!
+    m_addon = _re.search(r"(?:доп(?:олнение|\.)?|изм(?:енение|\.)?|ред(?:акция|\.)?)\s*№?\s*(\d{1,2})\b", addon, _re.IGNORECASE)
+    if m_addon:
+        return f"{base}, доп. {m_addon.group(1)}"
+
+    # Если передан короткий числовой код дополнения в <Addon> (например, "15")
+    if addon.isdigit() and len(addon) <= 2:
+        return f"{base}, доп. {addon}"
+
+    # Иначе берём номер последнего приказа Минстроя (вида 123/пр)
+    orders_found = _re.findall(r"(\d+/пр)", addon, _re.IGNORECASE)
+    if orders_found:
+        return f"{base} (пр. № {orders_found[-1]})"
+
+    if reg_num:
+        return f"{base} (рег. № {reg_num})"
+    return base
 
 
 def _fsnb_label_from_bytes(filename: str, raw: bytes) -> "str | None":
@@ -370,20 +451,7 @@ async def upload_project_files(
             saved += 1
             _invalidate_package_cache(project_id)
 
-        if fsnb_labels:
-            _old = con.execute(
-                "SELECT fsnb_label FROM projects WHERE id=?", (project_id,)
-            ).fetchone()
-            merged = [x for x in ((_old["fsnb_label"] if _old else None) or "").split(" + ") if x]
-            for _lbl in fsnb_labels:
-                if _lbl not in merged:
-                    merged.append(_lbl)
-            with _WRITE_LOCK:
-                con.execute(
-                    "UPDATE projects SET fsnb_label=? WHERE id=?",
-                    (" + ".join(merged), project_id),
-                )
-                con.commit()
+        _recompute_project_fsnb_label(con, project_id)
 
         rows = con.execute(
             "SELECT id, filename, size, uploaded_at FROM project_files"

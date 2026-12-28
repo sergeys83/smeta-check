@@ -13,7 +13,7 @@ _ocr_engine = None
 _pdf_text_cache: Dict[str, str] = {}
 _CACHE_DIR = Path(tempfile.gettempdir()) / "smeta_expert_ocr_cache_v11"
 
-STAGE = "Проверка КАЦ"
+STAGE = "Этап 4. Аудит конъюнктурного анализа (КАЦ) и позиций «ТЦ_»"
 GROUP_DOCS = "Проверка обосновывающих документов и предложений в КАЦ"
 GROUP_PRICE = "Проверка расчета стоимости и выбора победителя в КАЦ"
 GROUP_PDF = "Сверка данных в PDF-файлах КП с данными в КАЦ"
@@ -639,7 +639,7 @@ def kac_04_min_price_winner(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="KAC-05",
-    name="Проверка корректности отпускных и сметных цен (без НДС / с НДС) в КАЦ",
+    name="Баланс отпускных и сметных цен (без НДС / с НДС) в предложениях КАЦ",
     stage=STAGE,
     group=GROUP_PRICE,
 )
@@ -666,7 +666,7 @@ def kac_05_price_vat_consistency(package: dict, ctx: dict) -> List[AuditIssue]:
                             doc_type="КА",
                             smeta_num=kac_num,
                             position=pos,
-                            check_name="Проверка корректности отпускных и сметных цен (без НДС / с НДС) в КАЦ",
+                            check_name="Баланс отпускных и сметных цен (без НДС / с НДС) в предложениях КАЦ",
                             description=(
                                 f"В позиции №{pos} КАЦ ({kac_num}) в предложении №{off.get('offer_num', '')} "
                                 f"сметная цена без НДС равна 0 или не заполнена."
@@ -687,7 +687,7 @@ def kac_05_price_vat_consistency(package: dict, ctx: dict) -> List[AuditIssue]:
                             doc_type="КА",
                             smeta_num=kac_num,
                             position=pos,
-                            check_name="Проверка корректности отпускных и сметных цен (без НДС / с НДС) в КАЦ",
+                            check_name="Баланс отпускных и сметных цен (без НДС / с НДС) в предложениях КАЦ",
                             description=(
                                 f"В позиции №{pos} КАЦ ({kac_num}) в предложении №{off.get('offer_num', '')} "
                                 f"отпускная цена без НДС ({no_vat:.2f}) превышает цену с НДС ({with_vat:.2f})."
@@ -702,7 +702,7 @@ def kac_05_price_vat_consistency(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="KAC-06",
-    name="Проверка срока актуальности коммерческих предложений в КАЦ (не более 6 месяцев)",
+    name="Срок действия коммерческих предложений (не старше 6 месяцев)",
     stage=STAGE,
     group=GROUP_DOCS,
 )
@@ -736,7 +736,7 @@ def kac_06_offer_dates_freshness(package: dict, ctx: dict) -> List[AuditIssue]:
                             doc_type="КА",
                             smeta_num=kac_num,
                             position=pos,
-                            check_name="Проверка срока актуальности коммерческих предложений в КАЦ (не более 6 месяцев)",
+                            check_name="Срок действия коммерческих предложений (не старше 6 месяцев)",
                             description=(
                                 f"В позиции №{pos} КАЦ ({kac_num}) коммерческое предложение №{off.get('offer_num', '')} "
                                 f"от {off.get('offer_date', '')} устарело более чем на 6 месяцев относительно актуальных КП "
@@ -752,7 +752,7 @@ def kac_06_offer_dates_freshness(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="KAC-07",
-    name="Сверка наименования товара/ресурса в PDF-файле КП с данными в КАЦ",
+    name="OCR-верификация скан-копий КП: наименование ресурса",
     stage=STAGE,
     group=GROUP_PDF,
 )
@@ -792,7 +792,7 @@ def kac_07_pdf_name_match(package: dict, ctx: dict) -> List[AuditIssue]:
                                 doc_type="КА",
                                 smeta_num=kac_num,
                                 position=pos,
-                                check_name="Сверка наименования товара/ресурса в PDF-файле КП с данными в КАЦ",
+                                check_name="OCR-верификация скан-копий КП: наименование ресурса",
                                 description=(
                                     f"В позиции №{pos} КАЦ ({kac_num}) наименование «{short_target}» "
                                     f"не найдено в тексте приложенного файла КП «{lf}» (совпадение ключевых слов {pct}%)."
@@ -807,7 +807,7 @@ def kac_07_pdf_name_match(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="KAC-08",
-    name="Сверка цены (с НДС или без НДС) в PDF-файле КП с ценой в КАЦ",
+    name="OCR-верификация скан-копий КП: цена предложения",
     stage=STAGE,
     group=GROUP_PDF,
 )
@@ -855,7 +855,7 @@ def kac_08_pdf_price_match(package: dict, ctx: dict) -> List[AuditIssue]:
                                 doc_type="КА",
                                 smeta_num=kac_num,
                                 position=pos,
-                                check_name="Сверка цены (с НДС или без НДС) в PDF-файле КП с ценой в КАЦ",
+                                check_name="OCR-верификация скан-копий КП: цена предложения",
                                 description=(
                                     f"В позиции №{pos} КАЦ ({kac_num}) ни цена без НДС ({no_vat:.2f}), "
                                     f"ни цена с НДС ({with_vat:.2f}) не найдены в тексте приложенного файла КП «{lf}»."
@@ -870,7 +870,7 @@ def kac_08_pdf_price_match(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="KAC-09",
-    name="Проверка наличия ставки НДС и упоминания об НДС в стоимости в файле КП",
+    name="OCR-верификация скан-копий КП: наличие и ставка НДС",
     stage=STAGE,
     group=GROUP_PDF,
 )
@@ -905,7 +905,7 @@ def kac_09_pdf_vat_mention_and_rate(package: dict, ctx: dict) -> List[AuditIssue
                                 doc_type="КА",
                                 smeta_num=kac_num,
                                 position=pos,
-                                check_name="Проверка наличия ставки НДС и упоминания об НДС в стоимости в файле КП",
+                                check_name="OCR-верификация скан-копий КП: наличие и ставка НДС",
                                 description=(
                                     f"В позиции №{pos} КАЦ ({kac_num}) в файле КП «{lf}» отсутствует "
                                     f"упоминание об НДС в стоимости (включен ли НДС в цену или нет)."
@@ -925,7 +925,7 @@ def kac_09_pdf_vat_mention_and_rate(package: dict, ctx: dict) -> List[AuditIssue
                                 doc_type="КА",
                                 smeta_num=kac_num,
                                 position=pos,
-                                check_name="Проверка наличия ставки НДС и упоминания об НДС в стоимости в файле КП",
+                                check_name="OCR-верификация скан-копий КП: наличие и ставка НДС",
                                 description=(
                                     f"В позиции №{pos} КАЦ ({kac_num}) в файле КП «{lf}» упоминается НДС, "
                                     f"но не указана конкретная ставка НДС (например, 22%, 20%, 10%, 5%, 7%, 0% или «Без НДС»)."
@@ -940,7 +940,7 @@ def kac_09_pdf_vat_mention_and_rate(package: dict, ctx: dict) -> List[AuditIssue
 
 @register_rule(
     code="KAC-10",
-    name="Сверка ИНН поставщика в PDF-файле КП с данными в КАЦ",
+    name="OCR-верификация скан-копий КП: ИНН поставщика",
     stage=STAGE,
     group=GROUP_PDF,
 )
@@ -979,7 +979,7 @@ def kac_10_pdf_inn_match(package: dict, ctx: dict) -> List[AuditIssue]:
                                 doc_type="КА",
                                 smeta_num=kac_num,
                                 position=pos,
-                                check_name="Сверка ИНН поставщика в PDF-файле КП с данными в КАЦ",
+                                check_name="OCR-верификация скан-копий КП: ИНН поставщика",
                                 description=(
                                     f"В позиции №{pos} КАЦ ({kac_num}) ИНН поставщика {inn} "
                                     f"({comp}) не найден в приложенном файле КП «{lf}»."

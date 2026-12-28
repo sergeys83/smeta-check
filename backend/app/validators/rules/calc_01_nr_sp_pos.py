@@ -1,8 +1,8 @@
 from typing import List, Optional, Tuple
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Этап 3. Проверка расчетов"
-GROUP = "Проверка расчета НР и СП по позиции ЛСР"
+STAGE = "Этап 2. Математический и индексный аудит расчетов"
+GROUP = "Контроль начисления НР и СП по позициям локальной сметы"
 
 RUB_TOLERANCE = 0.02
 
@@ -83,7 +83,7 @@ def _calc_expected_amount(base_val: float, rate_percent: float) -> float:
 
 @register_rule(
     code="CALC-01-01",
-    name="Проверка расчета величины накладных расходов в базисном уровне цен",
+    name="Арифметика накладных расходов в базисных ценах (БИМ)",
     stage=STAGE,
     group=GROUP,
 )
@@ -124,7 +124,7 @@ def calc_01_01_nr_base_amount(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка расчета величины накладных расходов в базисном уровне цен",
+                        check_name="Арифметика накладных расходов в базисных ценах (БИМ)",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) величина накладных расходов "
                             f"в базисном уровне цен ({actual_base:.2f} руб.) не соответствует произведению "
@@ -140,7 +140,7 @@ def calc_01_01_nr_base_amount(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CALC-01-02",
-    name="Проверка расчета величины накладных расходов в текущем уровне цен",
+    name="Арифметика накладных расходов в текущем уровне цен",
     stage=STAGE,
     group=GROUP,
 )
@@ -178,7 +178,7 @@ def calc_01_02_nr_current_amount(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка расчета величины накладных расходов в текущем уровне цен",
+                        check_name="Арифметика накладных расходов в текущем уровне цен",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) величина накладных расходов "
                             f"в текущем уровне цен ({actual_cur:.2f} руб.) не соответствует произведению "
@@ -194,7 +194,7 @@ def calc_01_02_nr_current_amount(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CALC-01-03",
-    name="Проверка расчета величины накладных расходов и сметной прибыли от ОТМ",
+    name="Включение оплаты труда машинистов (ОТМ) в базу начисления НР и СП",
     stage=STAGE,
     group=GROUP,
 )
@@ -238,7 +238,7 @@ def calc_01_03_nr_sp_from_otm(package: dict, ctx: dict) -> List[AuditIssue]:
                                     doc_type="ЛСР",
                                     smeta_num=lsr_num,
                                     position=pos,
-                                    check_name="Проверка расчета величины накладных расходов и сметной прибыли от ОТМ",
+                                    check_name="Включение оплаты труда машинистов (ОТМ) в базу начисления НР и СП",
                                     description=(
                                         f"В позиции {pos} ({code}) ЛСР ({lsr_num}) накладные расходы рассчитаны "
                                         f"только от оплаты труда рабочих ({ot_cur:.2f} руб.) без учета ОТМ ({otm_cur:.2f} руб.)."
@@ -262,7 +262,7 @@ def calc_01_03_nr_sp_from_otm(package: dict, ctx: dict) -> List[AuditIssue]:
                                     doc_type="ЛСР",
                                     smeta_num=lsr_num,
                                     position=pos,
-                                    check_name="Проверка расчета величины накладных расходов и сметной прибыли от ОТМ",
+                                    check_name="Включение оплаты труда машинистов (ОТМ) в базу начисления НР и СП",
                                     description=(
                                         f"В позиции {pos} ({code}) ЛСР ({lsr_num}) базисные накладные расходы "
                                         f"рассчитаны без учета ОТМ ({otm_base:.2f} руб.)."
@@ -290,7 +290,7 @@ def calc_01_03_nr_sp_from_otm(package: dict, ctx: dict) -> List[AuditIssue]:
                                     doc_type="ЛСР",
                                     smeta_num=lsr_num,
                                     position=pos,
-                                    check_name="Проверка расчета величины накладных расходов и сметной прибыли от ОТМ",
+                                    check_name="Включение оплаты труда машинистов (ОТМ) в базу начисления НР и СП",
                                     description=(
                                         f"В позиции {pos} ({code}) ЛСР ({lsr_num}) сметная прибыль рассчитана "
                                         f"только от оплаты труда рабочих ({ot_cur:.2f} руб.) без учета ОТМ ({otm_cur:.2f} руб.)."
@@ -314,7 +314,7 @@ def calc_01_03_nr_sp_from_otm(package: dict, ctx: dict) -> List[AuditIssue]:
                                     doc_type="ЛСР",
                                     smeta_num=lsr_num,
                                     position=pos,
-                                    check_name="Проверка расчета величины накладных расходов и сметной прибыли от ОТМ",
+                                    check_name="Включение оплаты труда машинистов (ОТМ) в базу начисления НР и СП",
                                     description=(
                                         f"В позиции {pos} ({code}) ЛСР ({lsr_num}) базисная сметная прибыль "
                                         f"рассчитана без учета ОТМ ({otm_base:.2f} руб.)."
@@ -329,7 +329,7 @@ def calc_01_03_nr_sp_from_otm(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CALC-01-04",
-    name="Проверка расчета величины сметной прибыли в базисном уровне цен",
+    name="Арифметика сметной прибыли в базисных ценах (БИМ)",
     stage=STAGE,
     group=GROUP,
 )
@@ -371,7 +371,7 @@ def calc_01_04_sp_base_amount(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка расчета величины сметной прибыли в базисном уровне цен",
+                        check_name="Арифметика сметной прибыли в базисных ценах (БИМ)",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) величина сметной прибыли "
                             f"в базисном уровне цен ({actual_base:.2f} руб.) не соответствует произведению "
@@ -387,7 +387,7 @@ def calc_01_04_sp_base_amount(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CALC-01-05",
-    name="Проверка расчета величины сметной прибыли в текущем уровне цен",
+    name="Арифметика сметной прибыли в текущем уровне цен",
     stage=STAGE,
     group=GROUP,
 )
@@ -426,7 +426,7 @@ def calc_01_05_sp_current_amount(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка расчета величины сметной прибыли в текущем уровне цен",
+                        check_name="Арифметика сметной прибыли в текущем уровне цен",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) величина сметной прибыли "
                             f"в текущем уровне цен ({actual_cur:.2f} руб.) не соответствует произведению "

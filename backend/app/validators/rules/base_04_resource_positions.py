@@ -11,8 +11,8 @@ from app.validators.rules.snb_helpers import (
     split_prefix_and_code,
 )
 
-STAGE = "Сверка с Базой"
-GROUP = "Проверка параметров ресурсных позиций ЛСР"
+STAGE = "Этап 1. Аудит нормативной базы и состава сметных позиций"
+GROUP = "Аудит отдельных ресурсных строк (материалы, машины, перевозка, КАЦ)"
 
 PRICE_TOLERANCE = 0.02
 QTY_REL_TOLERANCE = 1e-4
@@ -65,7 +65,7 @@ def _lookup_snb_resource(lsr: dict, item: dict) -> Optional[dict]:
 
 @register_rule(
     code="BASE-04-01",
-    name="Проверка кода среднего разряда машиниста в ресурсе (машины и механизмы)",
+    name="Соответствие шифра оплаты труда разряду машиниста (4-100-0XX)",
     stage=STAGE,
     group=GROUP,
 )
@@ -95,7 +95,7 @@ def base_04_01_machinist_grade_code(package: dict, ctx: dict) -> List[AuditIssue
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position=pos,
-                    check_name="Проверка кода среднего разряда машиниста в ресурсе (машины и механизмы)",
+                    check_name="Соответствие шифра оплаты труда разряду машиниста (4-100-0XX)",
                     description=(
                         f"В ресурсной позиции {pos} ({r_code}) ЛСР ({lsr_num}) указан некорректный "
                         f"шифр среднего разряда машиниста «{m_code or 'не указан'}»."
@@ -120,7 +120,7 @@ def base_04_01_machinist_grade_code(package: dict, ctx: dict) -> List[AuditIssue
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка кода среднего разряда машиниста в ресурсе (машины и механизмы)",
+                        check_name="Соответствие шифра оплаты труда разряду машиниста (4-100-0XX)",
                         description=(
                             f"В ресурсной позиции {pos} ({r_code}) ЛСР ({lsr_num}) код машиниста «{m_code}» "
                             f"не соответствует указанному среднему разряду ({grade:g})."
@@ -133,7 +133,7 @@ def base_04_01_machinist_grade_code(package: dict, ctx: dict) -> List[AuditIssue
     return issues
 @register_rule(
     code="BASE-04-02",
-    name="Проверка наличия в ФСБЦ (ФССЦ) кода ресурса",
+    name="Поиск кода ресурса в сборниках ФСБЦ / ФСЭМ (ФССЦ)",
     stage=STAGE,
     group=GROUP,
 )
@@ -164,7 +164,7 @@ def base_04_02_resource_code_in_fsbc(package: dict, ctx: dict) -> List[AuditIssu
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position=pos,
-                    check_name="Проверка наличия в ФСБЦ (ФССЦ) кода ресурса",
+                    check_name="Поиск кода ресурса в сборниках ФСБЦ / ФСЭМ (ФССЦ)",
                     description=(
                         f"Код ресурса «{raw_code}» в позиции {pos} ЛСР ({lsr_num}) "
                         f"отсутствует в {catalog_label} выбранной редакции ФСНБ-{base_year}."
@@ -179,7 +179,7 @@ def base_04_02_resource_code_in_fsbc(package: dict, ctx: dict) -> List[AuditIssu
 
 @register_rule(
     code="BASE-04-03",
-    name="Проверка наличия машиниста в ресурсе (машины и механизмы)",
+    name="Контроль заполнения блока машиниста для строительных машин",
     stage=STAGE,
     group=GROUP,
 )
@@ -210,7 +210,7 @@ def base_04_03_machinist_presence(package: dict, ctx: dict) -> List[AuditIssue]:
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position=pos,
-                    check_name="Проверка наличия машиниста в ресурсе (машины и механизмы)",
+                    check_name="Контроль заполнения блока машиниста для строительных машин",
                     description=(
                         f"Для машины «{raw_code}» в позиции {pos} ЛСР ({lsr_num}) по данным ФСНБ "
                         f"предусмотрена оплата труда машинистов ({salary_mach:.2f} руб./маш.-ч), "
@@ -226,7 +226,7 @@ def base_04_03_machinist_presence(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-04-04",
-    name="Проверка наличия особых видов ресурсов и нормативов",
+    name="Контроль шифров КАЦ (п. 23 Методики № 421/пр) и видов работ ресурсов",
     stage=STAGE,
     group=GROUP,
 )
@@ -253,7 +253,7 @@ def base_04_04_special_resources(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка наличия особых видов ресурсов и нормативов",
+                        check_name="Контроль шифров КАЦ (п. 23 Методики № 421/пр) и видов работ ресурсов",
                         description=(
                             f"Шифр ресурса по конъюнктурному анализу «{raw_code}» в позиции {pos} "
                             f"ЛСР ({lsr_num}) не соответствует структуре шифра по п. 23 Методики № 421/пр."
@@ -277,7 +277,7 @@ def base_04_04_special_resources(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка наличия особых видов ресурсов и нормативов",
+                        check_name="Контроль шифров КАЦ (п. 23 Методики № 421/пр) и видов работ ресурсов",
                         description=(
                             f"Позиция перевозки «{raw_code}» (поз. {pos}) в ЛСР ({lsr_num}) отнесена "
                             f"к виду работ «{work_type}» вместо «Перевозка»."
@@ -300,7 +300,7 @@ def base_04_04_special_resources(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка наличия особых видов ресурсов и нормативов",
+                        check_name="Контроль шифров КАЦ (п. 23 Методики № 421/пр) и видов работ ресурсов",
                         description=(
                             f"Позиция оборудования «{raw_code}» (поз. {pos}) в ЛСР ({lsr_num}) отнесена "
                             f"к графе объектной сметы «{summary_type}» вместо «Оборудование»."
@@ -313,7 +313,7 @@ def base_04_04_special_resources(package: dict, ctx: dict) -> List[AuditIssue]:
     return issues
 @register_rule(
     code="BASE-04-05",
-    name="Проверка расхода машиниста в ресурсе (машины и механизмы)",
+    name="Сверка трудозатрат машиниста со временем работы машины",
     stage=STAGE,
     group=GROUP,
 )
@@ -350,7 +350,7 @@ def base_04_05_machinist_consumption(package: dict, ctx: dict) -> List[AuditIssu
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка расхода машиниста в ресурсе (машины и механизмы)",
+                        check_name="Сверка трудозатрат машиниста со временем работы машины",
                         description=(
                             f"В позиции {pos} ({raw_code}) ЛСР ({lsr_num}) расход труда машиниста "
                             f"на единицу измерения не равен произведению расхода машины и числа машинистов ({int(m_count)} чел.)."
@@ -371,7 +371,7 @@ def base_04_05_machinist_consumption(package: dict, ctx: dict) -> List[AuditIssu
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка расхода машиниста в ресурсе (машины и механизмы)",
+                        check_name="Сверка трудозатрат машиниста со временем работы машины",
                         description=(
                             f"В позиции {pos} ({raw_code}) ЛСР ({lsr_num}) итоговые затраты труда машиниста "
                             f"меньше времени работы самой машины."
@@ -386,7 +386,7 @@ def base_04_05_machinist_consumption(package: dict, ctx: dict) -> List[AuditIssu
 
 @register_rule(
     code="BASE-04-06",
-    name="Проверка соответствия единицы измерения ресурса",
+    name="Сверка единицы измерения ресурсной строки со сборником ФСБЦ/ФССЦ",
     stage=STAGE,
     group=GROUP,
 )
@@ -416,7 +416,7 @@ def base_04_06_resource_unit(package: dict, ctx: dict) -> List[AuditIssue]:
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position=pos,
-                    check_name="Проверка соответствия единицы измерения ресурса",
+                    check_name="Сверка единицы измерения ресурсной строки со сборником ФСБЦ/ФССЦ",
                     description=(
                         f"Единица измерения ресурса «{raw_code}» в позиции {pos} ЛСР ({lsr_num}) "
                         f"не соответствует единице измерения в ФСНБ."
@@ -431,7 +431,7 @@ def base_04_06_resource_unit(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-04-07",
-    name="Проверка соответствия наименования ресурса",
+    name="Контроль наименования ресурсной строки по сборнику ФСБЦ/ФССЦ",
     stage=STAGE,
     group=GROUP,
 )
@@ -461,7 +461,7 @@ def base_04_07_resource_name(package: dict, ctx: dict) -> List[AuditIssue]:
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position=pos,
-                    check_name="Проверка соответствия наименования ресурса",
+                    check_name="Контроль наименования ресурсной строки по сборнику ФСБЦ/ФССЦ",
                     description=(
                         f"Наименование ресурса «{raw_code}» в позиции {pos} ЛСР ({lsr_num}) "
                         f"не соответствует эталонному наименованию в ФСНБ."
@@ -476,7 +476,7 @@ def base_04_07_resource_name(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-04-08",
-    name="Проверка соответствия цены ресурса за единицу измерения в базисном уровне цен",
+    name="Сверка базисной цены ресурса со сборником ФСБЦ (ФССЦ)",
     stage=STAGE,
     group=GROUP,
 )
@@ -513,7 +513,7 @@ def base_04_08_resource_base_unit_price(package: dict, ctx: dict) -> List[AuditI
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position=pos,
-                    check_name="Проверка соответствия цены ресурса за единицу измерения в базисном уровне цен",
+                    check_name="Сверка базисной цены ресурса со сборником ФСБЦ (ФССЦ)",
                     description=(
                         f"Базисная сметная цена за единицу измерения ресурса «{raw_code}» в позиции {pos} "
                         f"ЛСР ({lsr_num}) отличается от эталонного значения в ФСНБ."

@@ -28,7 +28,7 @@ from collections import Counter
 from typing import Dict, List, Tuple
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Этап 3. Проверка расчетов"
+STAGE = "Этап 2. Математический и индексный аудит расчетов"
 GROUP = "Проверка коэффициентов"
 
 COEF_TOLERANCE = 1e-4
@@ -48,17 +48,41 @@ def _norm_reason(s: str) -> str:
 
 
 def _calc_expected_final_by_target(coef_rows: List[dict]) -> Dict[str, float]:
-    """Перемножает значения CoefValue по каждому Target из списка <Coefficients><Coefficient>."""
+    """Перемножает значения CoefValue по каждому Target из списка <Coefficients><Coefficient>
+    с учетом правил наследования ГРАНД-Сметы (ПЗ -> ОТ/ЭМ/ОТМ/МАТ, ЗТ -> ОТ, ЗТМ -> ОТМ)."""
     acc: Dict[str, float] = {}
     for row in coef_rows or []:
         if not isinstance(row, dict):
             continue
+        row_map: Dict[str, float] = {}
+        upper_to_orig: Dict[str, str] = {}
+
         for v in row.get("values") or []:
-            target = str(v.get("target") or "").strip()
+            raw_target = str(v.get("target") or "").strip()
             val = _flt(v.get("value"))
-            if target and val > 0:
-                acc[target] = acc.get(target, 1.0) * val
+            if raw_target and val > 0:
+                row_map[raw_target] = val
+                upper_to_orig[raw_target.upper()] = raw_target
+
+        # 1. Коэффициент к ПЗ распространяется на ОТ, ЭМ, ОТМ, МАТ (если для них не заданы свои значения)
+        if "ПЗ" in upper_to_orig:
+            pz_val = row_map[upper_to_orig["ПЗ"]]
+            for sub_tgt in ("ОТ", "ЭМ", "ОТМ", "МАТ"):
+                if sub_tgt not in upper_to_orig:
+                    row_map[sub_tgt] = pz_val
+                    upper_to_orig[sub_tgt] = sub_tgt
+
+        # 2. Коэффициент к ЗТ автоматически переносится на ОТ, а к ЗТМ — на ОТМ
+        if "ЗТ" in upper_to_orig and "ОТ" not in upper_to_orig:
+            row_map["ОТ"] = row_map[upper_to_orig["ЗТ"]]
+        if "ЗТМ" in upper_to_orig and "ОТМ" not in upper_to_orig:
+            row_map["ОТМ"] = row_map[upper_to_orig["ЗТМ"]]
+
+        for target, val in row_map.items():
+            acc[target] = acc.get(target, 1.0) * val
     return acc
+
+
 
 
 def _find_duplicate_coefs(coef_rows: List[dict]) -> List[str]:
@@ -117,7 +141,7 @@ def _has_cost_coeff(res: dict) -> tuple[bool, float, str]:
 # ==============================================================================
 @register_rule(
     code="CALC-14-01",
-    name="Проверка значения итогового коэффициента к расценке",
+    name="Перемножение примененных коэффициентов к расценке по элементам затрат",
     stage=STAGE,
     group=GROUP,
 )
@@ -154,7 +178,7 @@ def calc_14_01_work_final_coefficient(package: dict, ctx: dict) -> List[AuditIss
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Проверка значения итогового коэффициента к расценке",
+                            check_name="Перемножение примененных коэффициентов к расценке по элементам затрат",
                             description=(
                                 f"В позиции {pos} ({code}) ЛСР ({lsr_num}) итоговый коэффициент по направлению "
                                 f"«{target}» ({_flt(actual_val):g}) не равен произведению примененных коэффициентов ({exp_val:g})."
@@ -172,7 +196,7 @@ def calc_14_01_work_final_coefficient(package: dict, ctx: dict) -> List[AuditIss
 # ==============================================================================
 @register_rule(
     code="CALC-14-02",
-    name="Проверка значения итогового коэффициента к ресурсу",
+    name="Перемножение примененных коэффициентов к ресурсной строке",
     stage=STAGE,
     group=GROUP,
 )
@@ -216,7 +240,7 @@ def calc_14_02_resource_final_coefficient(package: dict, ctx: dict) -> List[Audi
                                 doc_type="ЛСР",
                                 smeta_num=lsr_num,
                                 position=pos,
-                                check_name="Проверка значения итогового коэффициента к ресурсу",
+                                check_name="Перемножение примененных коэффициентов к ресурсной строке",
                                 description=(
                                     f"В позиции {pos} ЛСР ({lsr_num}) для ресурса «{r_code}» итоговый коэффициент "
                                     f"по направлению «{target}» ({_flt(actual_val):g}) не равен произведению "
@@ -235,7 +259,7 @@ def calc_14_02_resource_final_coefficient(package: dict, ctx: dict) -> List[Audi
 # ==============================================================================
 @register_rule(
     code="CALC-14-06",
-    name="Проверка наличия дублирующихся коэффициентов к расценке",
+    name="Отсутствие дублирующихся обоснований поправок к расценке",
     stage=STAGE,
     group=GROUP,
 )
@@ -265,7 +289,7 @@ def calc_14_06_duplicate_work_coefficients(package: dict, ctx: dict) -> List[Aud
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка наличия дублирующихся коэффициентов к расценке",
+                        check_name="Отсутствие дублирующихся обоснований поправок к расценке",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) обнаружено дублирование "
                             f"поправочных коэффициентов к расценке: {joined}."
@@ -283,7 +307,7 @@ def calc_14_06_duplicate_work_coefficients(package: dict, ctx: dict) -> List[Aud
 # ==============================================================================
 @register_rule(
     code="CALC-14-07",
-    name="Проверка наличия дублирующихся коэффициентов к ресурсу",
+    name="Отсутствие дублирующихся обоснований поправок к ресурсу",
     stage=STAGE,
     group=GROUP,
 )
@@ -321,7 +345,7 @@ def calc_14_07_duplicate_resource_coefficients(package: dict, ctx: dict) -> List
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Проверка наличия дублирующихся коэффициентов к ресурсу",
+                            check_name="Отсутствие дублирующихся обоснований поправок к ресурсу",
                             description=(
                                 f"В позиции {pos} ЛСР ({lsr_num}) для ресурса «{r_code}» обнаружено "
                                 f"дублирование поправочных коэффициентов: {joined}."
@@ -339,7 +363,7 @@ def calc_14_07_duplicate_resource_coefficients(package: dict, ctx: dict) -> List
 # ==============================================================================
 @register_rule(
     code="CALC-14-08",
-    name="Проверка наличия коэффициента к ресурсу расценки",
+    name="Уведомление об индивидуальном коэффициенте к учтенному ресурсу расценки",
     stage=STAGE,
     group=GROUP,
 )
@@ -388,7 +412,7 @@ def calc_14_08_internal_norm_resource_coefficient(package: dict, ctx: dict) -> L
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Проверка наличия коэффициента к ресурсу расценки",
+                            check_name="Уведомление об индивидуальном коэффициенте к учтенному ресурсу расценки",
                             description=(
                                 f"К учтенному ресурсу расценки ({r_code}) в позиции ({pos}) "
                                 f"применен индивидуальный коэффициент ({details})."
@@ -406,7 +430,7 @@ def calc_14_08_internal_norm_resource_coefficient(package: dict, ctx: dict) -> L
 # ==============================================================================
 @register_rule(
     code="CALC-14-09",
-    name="Проверка наличия коэффициента к стоимости ресурса",
+    name="Уведомление о применении поправочного коэффициента к стоимости ресурса",
     stage=STAGE,
     group=GROUP,
 )
@@ -439,11 +463,11 @@ def coef_01_09_resource_cost_coefficient(package: dict, ctx: dict) -> List[Audit
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Проверка наличия коэффициента к стоимости ресурса",
+                            check_name="Уведомление о применении поправочного коэффициента к стоимости ресурса",
                             description=(
                                 f"К стоимости ресурса ({r_code}) в позиции ({pos}) применен коэффициент ({detail})."
                             ),
-                            expected="Без коэффициента к стоимости (К=1) либо наличие обоснования",
+                            expected="Справочная фиксация коэффициента к стоимости ресурса",
                             actual=detail,
                              severity="Уведомление",
                         )
@@ -469,7 +493,7 @@ def coef_01_09_resource_cost_coefficient(package: dict, ctx: dict) -> List[Audit
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Проверка наличия коэффициента к стоимости ресурса",
+                            check_name="Уведомление о применении поправочного коэффициента к стоимости ресурса",
                             description=(
                                 f"К стоимости ресурса ({r_code}) в позиции ({pos}) применен коэффициент ({detail})."
                             ),
@@ -483,11 +507,11 @@ def coef_01_09_resource_cost_coefficient(package: dict, ctx: dict) -> List[Audit
 
 
 # ==============================================================================
-# CALC-14-11: Проверка применимости коэффициентов 1,15 / 1,25 (ТСН)
+# CALC-14-11: Проверка применимости коэффициентов 1,15 / 1,25
 # ==============================================================================
 @register_rule(
     code="CALC-14-11",
-    name="Проверка применимости коэффициентов 1,15 / 1,25 (ТСН)",
+    name="Запрет применения коэффициентов 1,15 / 1,25 в сметах по федеральной ФСНБ",
     stage=STAGE,
     group=GROUP,
 )
@@ -535,7 +559,7 @@ def calc_14_11_tsn_115_125_coefficients(package: dict, ctx: dict) -> List[AuditI
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Проверка применимости коэффициентов 1,15 / 1,25 (ТСН)",
+                            check_name="Запрет применения коэффициентов 1,15 / 1,25 (ТСН) в сметах по федеральной ФСНБ",
                             description=(
                                 f"В позиции {pos} ({code}) ЛСР ({lsr_num}), составленной по федеральной СНБ, "
                                 f"применен коэффициент 1,15 / 1,25 (ТСН): «{reason or name}»."

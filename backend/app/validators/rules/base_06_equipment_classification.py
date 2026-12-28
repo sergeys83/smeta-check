@@ -3,8 +3,8 @@ from typing import List, Optional
 from app.validators.engine import register_rule, AuditIssue
 from app.validators.rules.snb_helpers import lookup_resource_for_code, norm_text
 
-STAGE = "Сверка с Базой"
-GROUP = "Проверка определения позиций в оборудование"
+STAGE = "Этап 1. Аудит нормативной базы и состава сметных позиций"
+GROUP = "Контроль классификации ресурсов: Материалы vs Оборудование (по КСР)"
 
 # В КСР (Классификаторе строительных ресурсов) книги 61–69 относятся к оборудованию (Методика № 421/пр)
 EQUIPMENT_KSR_BOOKS = tuple(f"{i:02d}." for i in range(61, 70))
@@ -104,7 +104,7 @@ def _classify_resource_domain(lsr: dict, item: dict) -> Optional[str]:
 
 @register_rule(
     code="BASE-06-01",
-    name="Проверка определения ресурсных позиций в состав «Материал»",
+    name="Выявление строительных материалов, ошибочно отнесенных в «Оборудование»",
     stage=STAGE,
     group=GROUP,
 )
@@ -148,7 +148,7 @@ def base_06_01_resource_as_material(package: dict, ctx: dict) -> List[AuditIssue
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка определения ресурсных позиций в состав «Материал»",
+                        check_name="Выявление строительных материалов, ошибочно отнесенных в «Оборудование»",
                         description=(
                             f"Ресурсная позиция {pos} ({raw_code} — «{name[:80]}») в ЛСР ({lsr_num}) "
                             f"по классификации ФСНБ/КСР относится к материалам, но в XML определена как оборудование."
@@ -163,7 +163,7 @@ def base_06_01_resource_as_material(package: dict, ctx: dict) -> List[AuditIssue
 
 @register_rule(
     code="BASE-06-02",
-    name="Проверка определения ресурсных позиций в состав «Оборудование»",
+    name="Выявление оборудования, ошибочно учтенного в составе «Материалов»",
     stage=STAGE,
     group=GROUP,
 )
@@ -198,7 +198,7 @@ def base_06_02_resource_as_equipment(package: dict, ctx: dict) -> List[AuditIssu
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка определения ресурсных позиций в состав «Оборудование»",
+                        check_name="Выявление оборудования, ошибочно учтенного в составе «Материалов»",
                         description=(
                             f"Ресурсная позиция {pos} ({raw_code} — «{name[:80]}») в ЛСР ({lsr_num}) "
                             f"по классификации ФСНБ/КСР относится к оборудованию, но в XML определена как материал."

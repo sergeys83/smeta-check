@@ -2,8 +2,8 @@ import re
 from typing import List, Optional
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Перекрестные проверки"
-GROUP = "Проверка соответствия параметрам проекта"
+STAGE = "Этап 3. Междокументный аудит сметного пакета"
+GROUP = "Единообразие наименования стройки и объекта по всем документам пакета"
 
 
 def _norm_text(val: Optional[str]) -> str:

@@ -10,8 +10,8 @@ from app.services.indices_service import (
     find_bim_indices,
 )
 
-STAGE = "Этап 3. Проверка расчетов"
-GROUP = "Проверка значений индексов"
+STAGE = "Этап 2. Математический и индексный аудит расчетов"
+GROUP = "Верификация индексов пересчета (БИМ) и цен сплит-форм ФГИС ЦС (РИМ)"
 
 INDEX_TOLERANCE = 0.01
 PRICE_TOLERANCE = 0.02
@@ -63,7 +63,7 @@ def _extract_item_indices(item: dict) -> dict:
 
 @register_rule(
     code="CALC-05-01",
-    name="Индексы к элементам прямых затрат в позиции",
+    name="Построчный пересчет элементов ПЗ (ОТ, ЭМ, Мат) по индексам в БИМ",
     stage=STAGE,
     group=GROUP,
 )
@@ -106,7 +106,7 @@ def calc_05_01_direct_cost_element_indices(package: dict, ctx: dict) -> List[Aud
                                 doc_type="ЛСР",
                                 smeta_num=lsr_num,
                                 position=pos,
-                                check_name="Индексы к элементам прямых затрат в позиции",
+                                check_name="Построчный пересчет элементов ПЗ (ОТ, ЭМ, Мат) по индексам в БИМ",
                                 description=(
                                     f"В позиции {pos} ({code}) ЛСР ({lsr_num}) текущая стоимость {label} "
                                     f"({cur_v:.2f} руб.) не соответствует произведению базисной стоимости "
@@ -122,7 +122,7 @@ def calc_05_01_direct_cost_element_indices(package: dict, ctx: dict) -> List[Aud
 
 @register_rule(
     code="CALC-05-02",
-    name="Определение примененных индексов по объектам строительства",
+    name="Наличие вида объекта строительства в заголовке БИМ-сметы",
     stage=STAGE,
     group=GROUP,
 )
@@ -145,7 +145,7 @@ def calc_05_02_indices_by_object_type(package: dict, ctx: dict) -> List[AuditIss
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position="Заголовок ЛСР",
-                    check_name="Определение примененных индексов по объектам строительства",
+                    check_name="Наличие вида объекта строительства в заголовке БИМ-сметы",
                     description=(
                         f"В ЛСР ({lsr_num}), составленной базисно-индексным методом (БИМ), "
                         f"не определен вид объекта строительства для однозначного выбора индексов Минстроя."
@@ -237,7 +237,7 @@ def calc_05_07_index_em(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CALC-05-08",
-    name="Проверка значений сметной цены ресурса в текущем уровне для РИМ",
+    name="Сверка прямой текущей цены ресурса со сплит-формой ФГИС ЦС (РИМ)",
     stage=STAGE,
     group=GROUP,
 )
@@ -280,7 +280,7 @@ def calc_05_08_rim_resource_current_price(package: dict, ctx: dict) -> List[Audi
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка значений сметной цены ресурса в текущем уровне для РИМ",
+                        check_name="Сверка прямой текущей цены ресурса со сплит-формой ФГИС ЦС (РИМ)",
                         description=(
                             f"В позиции {pos} ({raw_code}) ЛСР ({lsr_num}) текущая сметная цена ресурса "
                             f"({act_price:.2f} руб.) отличается от цены из сплит-формы ФГИС ЦС ({exp_price:.2f} руб.)."
@@ -295,7 +295,7 @@ def calc_05_08_rim_resource_current_price(package: dict, ctx: dict) -> List[Audi
 
 @register_rule(
     code="CALC-05-09",
-    name="Проверка индексов ГОСР для указанного в параметрах проверки периода",
+    name="Сверка индексов по группам однородных ресурсов (ГОСР) со сплит-формой ФГИС ЦС",
     stage=STAGE,
     group=GROUP,
 )
@@ -337,7 +337,7 @@ def calc_05_09_gosr_indices_for_period(package: dict, ctx: dict) -> List[AuditIs
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка индексов ГОСР для указанного в параметрах проверки периода",
+                        check_name="Сверка индексов по группам однородных ресурсов (ГОСР) со сплит-формой ФГИС ЦС",
                         description=(
                             f"В позиции {pos} ({raw_code}) ЛСР ({lsr_num}) индекс по группе ГОСР {g_code} "
                             f"({act_idx:.2f}) не соответствует индексу сплит-формы ФГИС ЦС ({exp_idx:.2f}) за период {per}."
@@ -352,7 +352,7 @@ def calc_05_09_gosr_indices_for_period(package: dict, ctx: dict) -> List[AuditIs
 
 @register_rule(
     code="CALC-05-10",
-    name="Проверка используемого индекса изменения стоимости перевозки",
+    name="Сверка индекса на перевозку грузов со сборником Минстроя / ФГИС ЦС",
     stage=STAGE,
     group=GROUP,
 )
@@ -400,7 +400,7 @@ def calc_05_10_transport_index(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка используемого индекса изменения стоимости перевозки",
+                        check_name="Сверка индекса на перевозку грузов со сборником Минстроя / ФГИС ЦС",
                         description=(
                             f"В позиции перевозки {pos} ({raw_code}) ЛСР ({lsr_num}) применённый индекс "
                             f"({act_idx:.2f}) отличается от эталонного индекса перевозки ({exp_idx:.2f})."
@@ -415,7 +415,7 @@ def calc_05_10_transport_index(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CALC-05-11",
-    name="Проверка используемого индекса изменения стоимости ресурса (материалы и машины)",
+    name="Пересчет цены ресурса по индексу пересчета",
     stage=STAGE,
     group=GROUP,
 )
@@ -446,7 +446,7 @@ def calc_05_11_resource_index_general(package: dict, ctx: dict) -> List[AuditIss
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Проверка используемого индекса изменения стоимости ресурса",
+                            check_name="Пересчет цены ресурса по индексу пересчета",
                             description=(
                                 f"В ресурсной позиции {pos} ({code}) ЛСР ({lsr_num}) текущая цена ({p_cur:.2f} руб.) "
                                 f"не соответствует пересчету базисной цены ({p_base:.2f} руб.) по индексу ({act_idx:.4f})."
@@ -461,7 +461,7 @@ def calc_05_11_resource_index_general(package: dict, ctx: dict) -> List[AuditIss
 
 @register_rule(
     code="CALC-05-12",
-    name="Проверка используемого индекса изменения стоимости ресурса (по сплит-форме)",
+    name="Сверка индекса изменения стоимости ресурса со сплит-формой ФГИС ЦС",
     stage=STAGE,
     group=GROUP,
 )
@@ -501,7 +501,7 @@ def calc_05_12_resource_index_split_form(package: dict, ctx: dict) -> List[Audit
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка используемого индекса изменения стоимости ресурса",
+                        check_name="Сверка индекса изменения стоимости ресурса со сплит-формой ФГИС ЦС",
                         description=(
                             f"В позиции {pos} ({raw_code}) ЛСР ({lsr_num}) применённый индекс ресурса "
                             f"({act_idx:.2f}) отличается от индекса в сплит-форме ФГИС ЦС ({exp_idx:.2f})."
@@ -516,7 +516,7 @@ def calc_05_12_resource_index_split_form(package: dict, ctx: dict) -> List[Audit
 
 @register_rule(
     code="CALC-05-13",
-    name="Проверка наличия ресурса в ГОСР",
+    name="Наличие шифра ресурса в сплит-форме ФГИС ЦС региона",
     stage=STAGE,
     group=GROUP,
 )
@@ -554,7 +554,7 @@ def calc_05_13_resource_in_gosr(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка наличия ресурса в ГОСР",
+                        check_name="Наличие шифра ресурса в сплит-форме ФГИС ЦС региона",
                         description=(
                             f"Ресурс «{raw_code}» (группа {g_code or 'не определена'}) в позиции {pos} ЛСР ({lsr_num}) "
                             f"не найден в сплит-форме ФГИС ЦС и группах однородных строительных ресурсов (ГОСР) для региона {reg}."
@@ -569,7 +569,7 @@ def calc_05_13_resource_in_gosr(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CALC-05-14",
-    name="Проверка наличия ресурса в тарифах на перевозку",
+    name="Наличие шифра перевозки в сплит-форме ФГИС ЦС региона",
     stage=STAGE,
     group=GROUP,
 )
@@ -604,7 +604,7 @@ def calc_05_14_resource_in_transport_tariffs(package: dict, ctx: dict) -> List[A
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка наличия ресурса в тарифах на перевозку",
+                        check_name="Наличие шифра перевозки в сплит-форме ФГИС ЦС региона",
                         description=(
                             f"Шифр перевозки «{raw_code}» в позиции {pos} ЛСР ({lsr_num}) "
                             f"не найден в тарифах на перевозку сплит-формы ФГИС ЦС для региона {reg}."

@@ -4,9 +4,9 @@ from app.validators.engine import register_rule, AuditIssue
 
 @register_rule(
     code="CC-02-01",
-    name="Проверка наличия ССРСС",
-    stage="Перекрестные проверки",
-    group="Проверка наличия ССРСС",
+    name="Наличие в пакете ССРСС в текущем (и базисном для БИМ) уровне цен",
+    stage="Этап 3. Междокументный аудит сметного пакета",
+    group="Комплектность ССРСС (текущий/базисный уровень) и реквизиты утверждения",
 )
 def check_ssrss_presence(package: dict, ctx: dict) -> List[AuditIssue]:
     issues: List[AuditIssue] = []
@@ -25,7 +25,7 @@ def check_ssrss_presence(package: dict, ctx: dict) -> List[AuditIssue]:
         issues.append(
             AuditIssue(
                 rule_code="CC-02-01",
-                check_name="Проверка наличия ССРСС",
+                check_name="Наличие в пакете ССРСС в текущем (и базисном для БИМ) уровне цен",
                 description="В проверяемом пакете сметной документации отсутствует ССРСС в текущем уровне цен",
                 expected="-",
                 actual="-",
@@ -37,7 +37,7 @@ def check_ssrss_presence(package: dict, ctx: dict) -> List[AuditIssue]:
         issues.append(
             AuditIssue(
                 rule_code="CC-02-01",
-                check_name="Проверка наличия ССРСС",
+                check_name="Наличие в пакете ССРСС в текущем (и базисном для БИМ) уровне цен",
                 description="В проверяемом пакете сметной документации отсутствует ССРСС в базисном уровне цен",
                 expected="-",
                 actual="-",
@@ -49,9 +49,9 @@ def check_ssrss_presence(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CC-02-02",
-    name="Проверка наличия обязательных подписей и дат утверждения в ССРСС",
-    stage="Перекрестные проверки",
-    group="Проверка наличия ССРСС",
+    name="Заполнение дат составления/утверждения и блока подписей в ССРСС",
+    stage="Этап 3. Междокументный аудит сметного пакета",
+    group="Комплектность ССРСС (текущий/базисный уровень) и реквизиты утверждения",
 )
 def check_ssrss_signatures_and_dates(package: dict, ctx: dict) -> List[AuditIssue]:
     issues: List[AuditIssue] = []
@@ -64,12 +64,12 @@ def check_ssrss_signatures_and_dates(package: dict, ctx: dict) -> List[AuditIssu
             issues.append(
                 AuditIssue(
                     rule_code="CC-02-02",
-                    stage="Перекрестные проверки",
-                    group="Проверка наличия ССРСС",
+                    stage="Этап 3. Междокументный аудит сметного пакета",
+                    group="Комплектность ССРСС (текущий/базисный уровень) и реквизиты утверждения",
                     filename=fn,
                     doc_type="ССРСС",
                     smeta_num=smeta_num,
-                    check_name="Проверка наличия обязательных подписей и дат утверждения в ССРСС",
+                    check_name="Заполнение дат составления/утверждения и блока подписей в ССРСС",
                     description="В ССРСС не заполнена дата составления (Created) или дата утверждения (Approved).",
                     expected="Заполненные даты Created и Approved",
                     actual=f"Created={ssr_meta.get('created') or '-'}, Approved={ssr_meta.get('approved') or '-'}",
@@ -82,12 +82,12 @@ def check_ssrss_signatures_and_dates(package: dict, ctx: dict) -> List[AuditIssu
             issues.append(
                 AuditIssue(
                     rule_code="CC-02-02",
-                    stage="Перекрестные проверки",
-                    group="Проверка наличия ССРСС",
+                    stage="Этап 3. Междокументный аудит сметного пакета",
+                    group="Комплектность ССРСС (текущий/базисный уровень) и реквизиты утверждения",
                     filename=fn,
                     doc_type="ССРСС",
                     smeta_num=smeta_num,
-                    check_name="Проверка наличия обязательных подписей и дат утверждения в ССРСС",
+                    check_name="Заполнение дат составления/утверждения и блока подписей в ССРСС",
                     description="В ССРСС отсутствуют обязательные подписи составителя и проверяющего (блок Signatures).",
                     expected="Не менее 2 подписей (Составил, Проверил)",
                     actual=f"Заполнено подписей: {len(sigs)}",

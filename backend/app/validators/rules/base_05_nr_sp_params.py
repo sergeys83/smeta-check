@@ -2,8 +2,8 @@ import re
 from typing import List, Optional, Tuple
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Сверка с Базой"
-GROUP = "Проверка параметров НР и СП"
+STAGE = "Этап 1. Аудит нормативной базы и состава сметных позиций"
+GROUP = "Контроль обоснований НР и СП (Приказы № 812/пр, № 774/пр)"
 
 # Допустимые форматы даты в XML ГГЭ (YYYY-MM-DD или DD.MM.YYYY)
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
@@ -126,7 +126,7 @@ def _requires_nr_sp(item: dict) -> bool:
 
 @register_rule(
     code="BASE-05-01",
-    name="Не заполнена дата сметы",
+    name="Проверка даты составления сметы для определения нормативов НР и СП",
     stage=STAGE,
     group=GROUP,
 )
@@ -147,7 +147,7 @@ def base_05_01_missing_estimate_date(package: dict, ctx: dict) -> List[AuditIssu
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position="Заголовок ЛСР",
-                    check_name="Не заполнена дата сметы",
+                    check_name="Проверка даты составления сметы для определения нормативов НР и СП",
                     description=(
                         f"В XML-файле ЛСР ({lsr_num}) не заполнена или указана некорректно "
                         f"дата составления сметы (тег <Date>), необходимая для определения "
@@ -163,7 +163,7 @@ def base_05_01_missing_estimate_date(package: dict, ctx: dict) -> List[AuditIssu
 
 @register_rule(
     code="BASE-05-02",
-    name="Проверка наличия накладных расходов",
+    name="Контроль начисления накладных расходов (НР) по строительным и монтажным работам",
     stage=STAGE,
     group=GROUP,
 )
@@ -204,7 +204,7 @@ def base_05_02_overhead_presence(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка наличия накладных расходов",
+                        check_name="Контроль начисления накладных расходов (НР) по строительным и монтажным работам",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) отсутствуют сведения "
                             f"о накладных расходах (блок <Overhead> / <NR> не заполнен)."
@@ -219,7 +219,7 @@ def base_05_02_overhead_presence(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-05-03",
-    name="Проверка наличия сметной прибыли",
+    name="Контроль начисления сметной прибыли (СП) по строительным и монтажным работам",
     stage=STAGE,
     group=GROUP,
 )
@@ -260,7 +260,7 @@ def base_05_03_profit_presence(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка наличия сметной прибыли",
+                        check_name="Контроль начисления сметной прибыли (СП) по строительным и монтажным работам",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) отсутствуют сведения "
                             f"о сметной прибыли (блок <Profit> / <SP> не заполнен)."
@@ -275,7 +275,7 @@ def base_05_03_profit_presence(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-05-04",
-    name="Проверка наличия шифра накладных расходов",
+    name="Проверка обоснования (пункта Приказа № 812/пр) для накладных расходов",
     stage=STAGE,
     group=GROUP,
 )
@@ -317,7 +317,7 @@ def base_05_04_overhead_code_presence(package: dict, ctx: dict) -> List[AuditIss
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка наличия шифра накладных расходов",
+                        check_name="Проверка обоснования (пункта Приказа № 812/пр) для накладных расходов",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) не указан шифр (обоснование) "
                             f"норматива накладных расходов."
@@ -337,7 +337,7 @@ def base_05_04_overhead_code_presence(package: dict, ctx: dict) -> List[AuditIss
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка наличия шифра накладных расходов",
+                        check_name="Проверка обоснования (пункта Приказа № 812/пр) для накладных расходов",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) указан некорректный шифр "
                             f"норматива накладных расходов «{nr_code}»."
@@ -352,7 +352,7 @@ def base_05_04_overhead_code_presence(package: dict, ctx: dict) -> List[AuditIss
 
 @register_rule(
     code="BASE-05-05",
-    name="Проверка наличия шифра сметной прибыли",
+    name="Проверка обоснования (пункта Приказа № 774/пр) для сметной прибыли",
     stage=STAGE,
     group=GROUP,
 )
@@ -393,7 +393,7 @@ def base_05_05_profit_code_presence(package: dict, ctx: dict) -> List[AuditIssue
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка наличия шифра сметной прибыли",
+                        check_name="Проверка обоснования (пункта Приказа № 774/пр) для сметной прибыли",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) не указан шифр (обоснование) "
                             f"норматива сметной прибыли."
@@ -413,7 +413,7 @@ def base_05_05_profit_code_presence(package: dict, ctx: dict) -> List[AuditIssue
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка наличия шифра сметной прибыли",
+                        check_name="Проверка обоснования (пункта Приказа № 774/пр) для сметной прибыли",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) указан некорректный шифр "
                             f"норматива сметной прибыли «{sp_code}»."

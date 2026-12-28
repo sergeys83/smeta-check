@@ -3,8 +3,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Перекрестные проверки"
-GROUP = "Проверка соответствия позиций ЛСР и ВОР"
+STAGE = "Этап 3. Междокументный аудит сметного пакета"
+GROUP = "Сверка объемов работ и единиц измерения между ЛСР и ВОР"
 
 
 def _norm_filename(fn: Optional[str]) -> str:
@@ -76,7 +76,7 @@ def _build_vor_index(
 # ==============================================================================
 @register_rule(
     code="CC-08-01",
-    name="Проверка возможности сравнения объемов работ в позициях ЛСР и ВОР",
+    name="Сопоставимость единиц измерения в связанных строках ЛСР и ВОР",
     stage=STAGE,
     group=GROUP,
 )
@@ -118,7 +118,7 @@ def cc_08_01_vor_units_comparable(package: dict, ctx: dict) -> List[AuditIssue]:
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=str(item.get("num", "")),
-                            check_name="Проверка возможности сравнения объемов работ в позициях ЛСР и ВОР",
+                            check_name="Сопоставимость единиц измерения в связанных строках ЛСР и ВОР",
                             description=(
                                 f"Невозможно сравнить объемы в позиции {item.get('num', '')} ЛСР ({lsr_num}) "
                                 f"и позиции {p_num} ВОР ({lnk.get('file', '')}): несопоставимые единицы измерения."
@@ -136,7 +136,7 @@ def cc_08_01_vor_units_comparable(package: dict, ctx: dict) -> List[AuditIssue]:
 # ==============================================================================
 @register_rule(
     code="CC-08-02",
-    name="Проверка наличия документа ВОР указанного в позиции ЛСР",
+    name="Наличие в архиве файла ВОР, на который ссылается позиция ЛСР",
     stage=STAGE,
     group=GROUP,
 )
@@ -166,7 +166,7 @@ def cc_08_02_vor_file_exists(package: dict, ctx: dict) -> List[AuditIssue]:
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=str(item.get("num", "")),
-                            check_name="Проверка наличия документа ВОР указанного в позиции ЛСР",
+                            check_name="Наличие в архиве файла ВОР, на который ссылается позиция ЛСР",
                             description=(
                                 f"В позиции {item.get('num', '')} ЛСР ({lsr_num}) указана ссылка на файл ВОР "
                                 f"«{ref_file}», который отсутствует в проверяемом пакете документов."
@@ -184,7 +184,7 @@ def cc_08_02_vor_file_exists(package: dict, ctx: dict) -> List[AuditIssue]:
 # ==============================================================================
 @register_rule(
     code="CC-08-03",
-    name="Проверка наличия позиции документа ВОР, указанного в позиции ЛСР",
+    name="Наличие указанного номера строки внутри файла ВОР",
     stage=STAGE,
     group=GROUP,
 )
@@ -214,7 +214,7 @@ def cc_08_03_vor_position_exists(package: dict, ctx: dict) -> List[AuditIssue]:
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=str(item.get("num", "")),
-                            check_name="Проверка наличия позиции документа ВОР, указанного в позиции ЛСР",
+                            check_name="Наличие указанного номера строки внутри файла ВОР",
                             description=(
                                 f"В позиции {item.get('num', '')} ЛСР ({lsr_num}) указана ссылка на позицию №{p_num} "
                                 f"в файле ВОР «{ref_file}», но такой позиции в ВОР не существует."
@@ -232,7 +232,7 @@ def cc_08_03_vor_position_exists(package: dict, ctx: dict) -> List[AuditIssue]:
 # ==============================================================================
 @register_rule(
     code="CC-08-06",
-    name="Проверка соответствия объемов работ в позициях ЛСР и ВОР",
+    name="Сверка физобъемов между позицией ЛСР и строками ВОР (с учетом кратности измерителя)",
     stage=STAGE,
     group=GROUP,
 )
@@ -294,7 +294,7 @@ def cc_08_06_vor_quantities_match(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=str(item.get("num", "")),
-                        check_name="Проверка соответствия объемов работ в позициях ЛСР и ВОР",
+                        check_name="Сверка физобъемов между позицией ЛСР и строками ВОР (с учетом кратности измерителя)",
                         description=(
                             f"Объем работ в позиции {item.get('num', '')} ЛСР ({lsr_num}) "
                             f"не соответствует объему по связанным позициям ВОР."
@@ -313,7 +313,7 @@ def cc_08_06_vor_quantities_match(package: dict, ctx: dict) -> List[AuditIssue]:
 # ==============================================================================
 @register_rule(
     code="CC-08-07",
-    name="Проверка соответствия позиции ЛСР с работой ВОР",
+    name="Полнота переноса позиций ведомости объемов работ (ВОР) в локальные сметы",
     stage=STAGE,
     group=GROUP,
 )
@@ -376,7 +376,7 @@ def cc_08_07_lsr_item_matches_vor_work(package: dict, ctx: dict) -> List[AuditIs
                     doc_type="ВОР",
                     smeta_num=vor_num,
                     position="Все позиции ВОР",
-                    check_name="Проверка соответствия позиции ЛСР с работой ВОР",
+                    check_name="Полнота переноса позиций ведомости объемов работ (ВОР) в локальные сметы",
                     description=f"Ведомость объемов работ ({vor_num}) не привязана ни к одной позиции локальных сметных расчетов пакета.",
                     expected="Привязка позиций ВОР в ЛСР",
                     actual=f"Не привязано ни одной позиции (всего {len(work_positions)})",
@@ -396,7 +396,7 @@ def cc_08_07_lsr_item_matches_vor_work(package: dict, ctx: dict) -> List[AuditIs
                     doc_type="ВОР",
                     smeta_num=vor_num,
                     position=shown,
-                    check_name="Проверка соответствия позиции ЛСР с работой ВОР",
+                    check_name="Полнота переноса позиций ведомости объемов работ (ВОР) в локальные сметы",
                     description=(
                         f"В ведомости объемов работ ({vor_num}) не привязаны к ЛСР "
                         f"{len(unlinked_nums)} из {len(work_positions)} позиций: № {shown}."

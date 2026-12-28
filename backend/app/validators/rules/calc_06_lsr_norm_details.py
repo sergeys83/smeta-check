@@ -1,8 +1,8 @@
 from typing import List
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Этап 3. Проверка расчетов"
-GROUP = "Проверка расчета норматива (расценки)"
+STAGE = "Этап 2. Математический и индексный аудит расчетов"
+GROUP = "Внутренний баланс элементов внутри единичной расценки"
 
 RUB_TOLERANCE = 0.02
 QTY_TOLERANCE = 0.001
@@ -313,6 +313,17 @@ def calc_06_06_norm_otm_current(package: dict, ctx: dict) -> List[AuditIssue]:
 # ==============================================================================
 # 7–8. Оплата труда рабочих (баз. / тек.)
 # ==============================================================================
+def _item_bim_coef(item: dict, target: str) -> float:
+    fc = item.get("final_coefs") or {}
+    if isinstance(fc, dict):
+        for k, v in fc.items():
+            if str(k).strip().upper() == target:
+                val = _flt(v)
+                if val > 0:
+                    return val
+    return 1.0
+
+
 @register_rule(
     code="CALC-06-07",
     name="Проверка расчета оплаты труда рабочих в базисном уровне цен",
@@ -320,24 +331,35 @@ def calc_06_06_norm_otm_current(package: dict, ctx: dict) -> List[AuditIssue]:
     group=GROUP,
 )
 def calc_06_07_norm_ot_base(package: dict, ctx: dict) -> List[AuditIssue]:
-    issues: List[AuditIssue] = list()
-    for lsr in package.get("ЛСР", list()):
-        if str(lsr.get("method") or "").upper() == "РИМ":
-            continue
+    issues: List[AuditIssue] = []
+    for lsr in package.get("ЛСР", []):
+        is_rim = str(lsr.get("method") or "").upper() == "РИМ"
         fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
 
-        for item in lsr.get("items", list()):
+        for item in lsr.get("items", []):
             if not item.get("is_work", True):
                 continue
             ot_b = _flt(item.get("ot_base"))
-            workers = _internal_resources(item, "Worker")
-            if not workers or ot_b == 0.0:
+            if ot_b == 0.0:
                 continue
 
-            expected_b = round(sum(_flt(w.get("total_base")) for w in workers), 2)
-            tol_b = max(RUB_TOLERANCE, round(0.15 * len(workers), 2))
-            if expected_b > 0 and abs(ot_b - expected_b) > tol_b:
+            if not is_rim:
+                unit_ot = _flt(item.get("unit_ot"))
+                qty = _flt(item.get("qty"))
+                if unit_ot == 0.0 or qty == 0.0:
+                    continue
+                expected_b = round(qty * unit_ot * _item_bim_coef(item, "ОТ"), 2)
+            else:
+                workers = [
+                    r for r in item.get("resources", [])
+                    if not r.get("is_unaccounted") and r.get("res_type") == "Worker"
+                ]
+                if not workers:
+                    continue
+                expected_b = round(sum(_flt(w.get("total_base")) for w in workers), 2)
+
+            if abs(ot_b - expected_b) > RUB_TOLERANCE:
                 pos = str(item.get("num", ""))
                 code = str(item.get("code") or "").strip()
                 issues.append(
@@ -352,7 +374,7 @@ def calc_06_07_norm_ot_base(package: dict, ctx: dict) -> List[AuditIssue]:
                         check_name="Проверка расчета оплаты труда рабочих в базисном уровне цен",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) базисная оплата труда рабочих "
-                            f"({ot_b:.2f} руб.) не совпадает с суммой по рабочим расценки ({expected_b:.2f} руб.)."
+                            f"({ot_b:.2f} руб.) не сходится с расчетной ({expected_b:.2f} руб.)."
                         ),
                         expected=f"{expected_b:.2f} руб.",
                         actual=f"{ot_b:.2f} руб.",
@@ -360,8 +382,6 @@ def calc_06_07_norm_ot_base(package: dict, ctx: dict) -> List[AuditIssue]:
                     )
                 )
     return issues
-
-
 
 
 @register_rule(
@@ -521,24 +541,35 @@ def calc_06_10_norm_fot_current(package: dict, ctx: dict) -> List[AuditIssue]:
     group=GROUP,
 )
 def calc_06_11_norm_mat_base(package: dict, ctx: dict) -> List[AuditIssue]:
-    issues: List[AuditIssue] = list()
-    for lsr in package.get("ЛСР", list()):
-        if str(lsr.get("method") or "").upper() == "РИМ":
-            continue
+    issues: List[AuditIssue] = []
+    for lsr in package.get("ЛСР", []):
+        is_rim = str(lsr.get("method") or "").upper() == "РИМ"
         fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
 
-        for item in lsr.get("items", list()):
+        for item in lsr.get("items", []):
             if not item.get("is_work", True):
                 continue
             mat_b = _flt(item.get("mat_base"))
-            mats = _internal_resources(item, "Material")
-            if not mats or mat_b == 0.0:
+            if mat_b == 0.0:
                 continue
 
-            expected_b = round(sum(_flt(m.get("total_base")) for m in mats), 2)
-            tol_b = max(RUB_TOLERANCE, round(0.05 * len(mats), 2))
-            if expected_b > 0 and abs(mat_b - expected_b) > tol_b:
+            if not is_rim:
+                unit_mat = _flt(item.get("unit_mat"))
+                qty = _flt(item.get("qty"))
+                if unit_mat == 0.0 or qty == 0.0:
+                    continue
+                expected_b = round(qty * unit_mat * _item_bim_coef(item, "МАТ"), 2)
+            else:
+                mats = [
+                    r for r in item.get("resources", [])
+                    if not r.get("is_unaccounted") and r.get("res_type") == "Material"
+                ]
+                if not mats:
+                    continue
+                expected_b = round(sum(_flt(m.get("total_base")) for m in mats), 2)
+
+            if abs(mat_b - expected_b) > RUB_TOLERANCE:
                 pos = str(item.get("num", ""))
                 code = str(item.get("code") or "").strip()
                 issues.append(
@@ -552,8 +583,8 @@ def calc_06_11_norm_mat_base(package: dict, ctx: dict) -> List[AuditIssue]:
                         position=pos,
                         check_name="Проверка расчета стоимости материалов в базисном уровне цен",
                         description=(
-                            f"В позиции {pos} ({code}) ЛСР ({lsr_num}) базисная стоимость учтённых материалов "
-                            f"({mat_b:.2f} руб.) не совпадает с суммой по материалам расценки ({expected_b:.2f} руб.)."
+                            f"В позиции {pos} ({code}) ЛСР ({lsr_num}) базисная стоимость материалов расценки "
+                            f"({mat_b:.2f} руб.) не сходится с расчетной ({expected_b:.2f} руб.)."
                         ),
                         expected=f"{expected_b:.2f} руб.",
                         actual=f"{mat_b:.2f} руб.",
@@ -612,6 +643,7 @@ def calc_06_12_norm_mat_current(package: dict, ctx: dict) -> List[AuditIssue]:
 # ==============================================================================
 # 13–14. Стоимость эксплуатации машин расценки (баз. / тек.)
 # ==============================================================================
+
 @register_rule(
     code="CALC-06-13",
     name="Проверка расчета стоимости эксплуатации машин в базисном уровне цен",
@@ -619,24 +651,38 @@ def calc_06_12_norm_mat_current(package: dict, ctx: dict) -> List[AuditIssue]:
     group=GROUP,
 )
 def calc_06_13_norm_em_base(package: dict, ctx: dict) -> List[AuditIssue]:
-    issues: List[AuditIssue] = list()
-    for lsr in package.get("ЛСР", list()):
-        if str(lsr.get("method") or "").upper() == "РИМ":
-            continue
+    issues: List[AuditIssue] = []
+    for lsr in package.get("ЛСР", []):
+        is_rim = str(lsr.get("method") or "").upper() == "РИМ"
         fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
 
-        for item in lsr.get("items", list()):
+        for item in lsr.get("items", []):
             if not item.get("is_work", True):
                 continue
             em_b = _flt(item.get("em_base"))
-            machines = _internal_resources(item, "Machine")
-            if not machines or em_b == 0.0:
+            if em_b == 0.0:
                 continue
 
-            expected_b = round(sum(_flt(m.get("total_base")) for m in machines), 2)
-            tol_b = max(RUB_TOLERANCE, round(0.15 * len(machines), 2))
-            if expected_b > 0 and abs(em_b - expected_b) > tol_b:
+            if not is_rim:
+                unit_em = _flt(item.get("unit_em"))
+                unit_otm = _flt(item.get("unit_otm"))
+                qty = _flt(item.get("qty"))
+                if unit_em == 0.0 or qty == 0.0:
+                    continue
+                c_em = _item_bim_coef(item, "ЭМ")
+                c_otm = _item_bim_coef(item, "ОТМ")
+                expected_b = round(qty * ((unit_em - unit_otm) * c_em + unit_otm * c_otm), 2)
+            else:
+                machines = [
+                    r for r in item.get("resources", [])
+                    if not r.get("is_unaccounted") and r.get("res_type") == "Machine"
+                ]
+                if not machines:
+                    continue
+                expected_b = round(sum(_flt(m.get("total_base")) for m in machines), 2)
+
+            if abs(em_b - expected_b) > RUB_TOLERANCE:
                 pos = str(item.get("num", ""))
                 code = str(item.get("code") or "").strip()
                 issues.append(
@@ -651,7 +697,7 @@ def calc_06_13_norm_em_base(package: dict, ctx: dict) -> List[AuditIssue]:
                         check_name="Проверка расчета стоимости эксплуатации машин в базисном уровне цен",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) базисная стоимость эксплуатации машин "
-                            f"({em_b:.2f} руб.) не совпадает с суммой по машинам расценки ({expected_b:.2f} руб.)."
+                            f"({em_b:.2f} руб.) не сходится с расчетной ({expected_b:.2f} руб.)."
                         ),
                         expected=f"{expected_b:.2f} руб.",
                         actual=f"{em_b:.2f} руб.",
@@ -659,7 +705,6 @@ def calc_06_13_norm_em_base(package: dict, ctx: dict) -> List[AuditIssue]:
                     )
                 )
     return issues
-
 
 
 @register_rule(

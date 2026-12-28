@@ -14,7 +14,7 @@ from app.validators.rules.snb_helpers import (
     split_prefix_and_code,
 )
 
-STAGE = "Сверка с Базой"
+STAGE = "Этап 1. Аудит нормативной базы и состава сметных позиций"
 GROUP = "Сверка смет РИМ со Сплит-формой ФГИС ЦС"
 
 PRICE_TOLERANCE = 0.02
@@ -62,7 +62,7 @@ def _extract_unit_cur_price(res: dict) -> float:
 
 @register_rule(
     code="BASE-10-01",
-    name="Проверка наличия загруженной Сплит-формы ФГИС ЦС для региона и периода ЛСР (РИМ)",
+    name="Наличие справочника Сплит-формы ФГИС ЦС для региона и периода ЛСР",
     stage=STAGE,
     group=GROUP,
 )
@@ -87,7 +87,7 @@ def base_10_01_split_form_presence(package: dict, ctx: dict) -> List[AuditIssue]
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position="Заголовок ЛСР",
-                    check_name="Проверка наличия загруженной Сплит-формы ФГИС ЦС для региона и периода ЛСР (РИМ)",
+                    check_name="Наличие справочника Сплит-формы ФГИС ЦС для региона и периода ЛСР",
                     description=(
                         f"Для сметы РИМ ({lsr_num}) не найдена загруженная Сплит-форма ФГИС ЦС "
                         f"(субъект РФ: {reg}, период: {period or 'не указан'}). Сверка текущих цен и оплаты труда пропущена."
@@ -100,7 +100,7 @@ def base_10_01_split_form_presence(package: dict, ctx: dict) -> List[AuditIssue]
     return issues
 @register_rule(
     code="BASE-10-02",
-    name="Сверка оплаты труда рабочих, инженеров и машинистов (РИМ) со Сплит-формой ФГИС ЦС",
+    name="Сверка текущих ставок оплаты труда (РИМ) со Сплит-формой ФГИС ЦС",
     stage=STAGE,
     group=GROUP,
 )
@@ -152,7 +152,7 @@ def base_10_02_split_labor_rates(package: dict, ctx: dict) -> List[AuditIssue]:
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Сверка оплаты труда рабочих, инженеров и машинистов (РИМ) со Сплит-формой ФГИС ЦС",
+                            check_name="Сверка текущих ставок оплаты труда (РИМ) со Сплит-формой ФГИС ЦС",
                             description=(
                                 f"Ставка оплаты труда по коду «{canon_c}» в позиции {pos} ({work_code}) ЛСР ({lsr_num}) "
                                 f"не соответствует значению из Сплит-формы ФГИС ЦС (регион {reg}, {period})."
@@ -166,7 +166,7 @@ def base_10_02_split_labor_rates(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-10-03",
-    name="Сверка текущих сметных цен ресурсов и индексов ГОСР (РИМ) со Сплит-формой ФГИС ЦС",
+    name="Сверка текущих сметных цен ресурсов и индексов ГОСР со Сплит-формой",
     stage=STAGE,
     group=GROUP,
 )
@@ -214,7 +214,7 @@ def base_10_03_split_resource_prices(package: dict, ctx: dict) -> List[AuditIssu
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Сверка текущих сметных цен ресурсов и индексов ГОСР (РИМ) со Сплит-формой ФГИС ЦС",
+                            check_name="Сверка текущих сметных цен ресурсов и индексов ГОСР со Сплит-формой",
                             description=(
                                 f"Текущая сметная цена ресурса «{raw_code}» в позиции {pos} ЛСР ({lsr_num}) "
                                 f"не соответствует прямой цене в Сплит-форме ФГИС ЦС (регион {reg}, {period})."
@@ -234,7 +234,7 @@ def base_10_03_split_resource_prices(package: dict, ctx: dict) -> List[AuditIssu
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Сверка текущих сметных цен ресурсов и индексов ГОСР (РИМ) со Сплит-формой ФГИС ЦС",
+                            check_name="Сверка текущих сметных цен ресурсов и индексов ГОСР со Сплит-формой",
                             description=(
                                 f"Индекс изменения сметной стоимости ресурса «{raw_code}» в позиции {pos} ЛСР ({lsr_num}) "
                                 f"не соответствует индексу ГОСР из Сплит-формы ФГИС ЦС (регион {reg}, {period})."

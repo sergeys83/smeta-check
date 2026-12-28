@@ -9,14 +9,14 @@ from app.validators.rules.snb_helpers import (
     normalize_resource_code,
     is_pnr_item,
 )
-STAGE = "Сверка с Базой"
-GROUP = "Проверка наличия кода норматива в ФСНБ"
+STAGE = "Этап 1. Аудит нормативной базы и состава сметных позиций"
+GROUP = "Верификация шифров расценок и ресурсной части по ФСНБ"
 
 AGGREGATE_LABOR_CODES = {"1", "1.1", "2", "2.1"}
 
 @register_rule(
     code="BASE-02-01",
-    name="Проверка наличия в СНБ шифра норматива",
+    name="Поиск шифра единичной расценки в актуальной редакции ФСНБ",
     stage=STAGE,
     group=GROUP,
 )
@@ -54,7 +54,7 @@ def base_02_01_norm_code_in_fsnb(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=str(item.get("num", "")),
-                        check_name="Проверка наличия в СНБ шифра норматива",
+                        check_name="Поиск шифра единичной расценки в актуальной редакции ФСНБ",
                         description=(
                             f"Шифр норматива «{raw_code}» (поз. {item.get('num', '')} ЛСР {lsr_num}) "
                             f"отсутствует в базе ФСНБ-{base_year}{ed_label} текущей редакции."
@@ -68,7 +68,7 @@ def base_02_01_norm_code_in_fsnb(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-02-02",
-    name="Проверка наличия кода ресурса в составе норматива",
+    name="Контроль полноты ресурсной части норматива по эталону ФСНБ",
     stage=STAGE,
     group=GROUP,
 )
@@ -131,7 +131,7 @@ def base_02_02_resource_code_in_norm(package: dict, ctx: dict) -> List[AuditIssu
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка наличия кода ресурса в составе норматива",
+                        check_name="Контроль полноты ресурсной части норматива по эталону ФСНБ",
                         description=(
                             f"В позиции {pos} ({norm_code}) ЛСР ({lsr_num}) отсутствуют обязательные ресурсы "
                             f"из состава норматива ФСНБ: {', '.join(missing[:6])}."

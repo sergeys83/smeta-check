@@ -8,8 +8,8 @@ from app.validators.rules.calc_03_lsr_section_totals import (
     _is_eq,
 )
 
-STAGE = "Этап 3. Проверка расчетов"
-GROUP = "Проверка расчетов итогов по смете"
+STAGE = "Этап 2. Математический и индексный аудит расчетов"
+GROUP = "Сводный баланс итоговых показателей по локальной смете в целом"
 
 RUB_TOLERANCE = 0.05
 QTY_TOLERANCE = 0.01
@@ -326,9 +326,10 @@ def _check_est(
         if (
             (actual_val == 0.0 and expected_val == 0.0)
             or (calc_key.startswith("tc_") and actual_val == 0.0)
-            or (rule_code in ("CALC-04-03", "CALC-04-04") and actual_val == 0.0)
+            or (rule_code in ("CALC-04-01", "CALC-04-02", "CALC-04-03", "CALC-04-04") and actual_val == 0.0)
         ):
             continue
+
 
         if (
             rule_code == "CALC-04-05"

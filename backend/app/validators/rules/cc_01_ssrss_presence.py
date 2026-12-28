@@ -3,8 +3,8 @@ from collections import Counter
 from typing import List, Tuple
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Перекрестные проверки"
-GROUP = "Проверка наличия ЛСР и ОСР (по номерам), указанных в ССРСС"
+STAGE = "Этап 3. Междокументный аудит сметного пакета"
+GROUP = "Контроль комплектности пакета и привязки шифров ЛСР и ОСР"
 
 
 def _norm_num(val: str) -> str:
@@ -36,7 +36,7 @@ def _item_key(item: dict) -> Tuple[str, str]:
     )
     return (s_num, kind)
 
-@register_rule(code="CC-01-01", name="Проверка наличия ЛСР в ОСР / ССРСС", stage=STAGE, group=GROUP)
+@register_rule(code="CC-01-01", name="Учет всех загруженных ЛСР в объектных или сводных сметных расчетах", stage=STAGE, group=GROUP)
 def check_lsr_in_osr_or_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
     """Проверяет, что каждый загруженный ЛСР указан хотя бы в одном ОСР или ССРСС."""
     issues: List[AuditIssue] = list()
@@ -83,7 +83,7 @@ def check_lsr_in_osr_or_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
                 filename=lsr["filename"],
                 doc_type="ЛСР",
                 smeta_num=f_num,
-                check_name=GROUP,
+                check_name="Учет всех загруженных ЛСР в объектных или сводных сметных расчетах",
                 description=f"ЛСР ({f_num}) не указан ни в одном ОСР / ССРСС проверяемого пакета сметной документации",
                 actual=s_num,
                 severity="Ошибка",
@@ -91,7 +91,7 @@ def check_lsr_in_osr_or_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
     return issues
 
 
-@register_rule(code="CC-01-02", name="Проверка наличия ЛСР, указанных в ССРСС", stage=STAGE, group=GROUP)
+@register_rule(code="CC-01-02", name="Наличие в архиве файлов ЛСР, включенных в ССРСС", stage=STAGE, group=GROUP)
 def check_ssrss_lsr_files_exist(package: dict, ctx: dict) -> List[AuditIssue]:
     """Проверяет, что все ЛСР, перечисленные в ССРСС, присутствуют в загруженном пакете файлов."""
     issues: List[AuditIssue] = list()
@@ -120,7 +120,7 @@ def check_ssrss_lsr_files_exist(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ССРСС",
                         smeta_num=ssrss.get("full_num", ""),
                         position=str(item.get("num", "")),
-                        check_name=GROUP,
+                        check_name="Наличие в архиве файлов ЛСР, включенных в ССРСС",
                         description=f"Указанный в ССРСС локальный сметный расчет ({item.get('reason') or s_num}) отсутствует в проверяемом пакете документов",
                         expected=item.get("reason") or s_num,
                         actual="Отсутствует в пакете",
@@ -129,7 +129,7 @@ def check_ssrss_lsr_files_exist(package: dict, ctx: dict) -> List[AuditIssue]:
     return issues
 
 
-@register_rule(code="CC-01-03", name="Проверка наличия ОСР в ССРСС", stage=STAGE, group=GROUP)
+@register_rule(code="CC-01-03", name="Учет всех загруженных ОСР в сводном сметном расчете", stage=STAGE, group=GROUP)
 def check_osr_in_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
     """Проверяет, что каждый загруженный ОСР указан хотя бы в одном ССРСС."""
     issues: List[AuditIssue] = list()
@@ -163,13 +163,13 @@ def check_osr_in_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
                 filename=osr["filename"],
                 doc_type="ОСР",
                 smeta_num=f_num,
-                check_name=GROUP,
+                check_name="Учет всех загруженных ОСР в сводном сметном расчете",
                 description=f"ОСР ({f_num}) (или ЛСР, входящие в состав ОСР) не указан ни в одном ССРСС проверяемого пакета сметной документации",
                 actual=s_num,
                 severity="Ошибка",
             ))
     return issues
-@register_rule(code="CC-01-04", name="Проверка наличия ОСР, указанных в ССРСС", stage=STAGE, group=GROUP)
+@register_rule(code="CC-01-04", name="Наличие в архиве файлов ОСР, включенных в ССРСС", stage=STAGE, group=GROUP)
 def check_ssrss_osr_files_exist(package: dict, ctx: dict) -> List[AuditIssue]:
     """Проверяет, что все ОСР, на которые ссылается ССРСС, загружены в пакет."""
     issues: List[AuditIssue] = list()
@@ -194,7 +194,7 @@ def check_ssrss_osr_files_exist(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ССРСС",
                         smeta_num=ssrss.get("full_num", ""),
                         position=str(item.get("num", "")),
-                        check_name=GROUP,
+                        check_name="Наличие в архиве файлов ОСР, включенных в ССРСС",
                         description=f"Указанный в ССРСС объектный сметный расчет ({item.get('reason') or s_num}) отсутствует в проверяемом пакете документов",
                         expected=item.get("reason") or s_num,
                         actual="Отсутствует в пакете",
@@ -203,7 +203,7 @@ def check_ssrss_osr_files_exist(package: dict, ctx: dict) -> List[AuditIssue]:
     return issues
 
 
-@register_rule(code="CC-01-05", name="Проверка наличия повторяющихся ЛСР, указанных в ССРСС", stage=STAGE, group=GROUP)
+@register_rule(code="CC-01-05", name="Отсутствие дублирования одного ЛСР в строках ССРСС", stage=STAGE, group=GROUP)
 def check_duplicate_lsr_in_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
     """Выявляет дублирование одного и того же ЛСР (с учётом доб./искл.) в строках ССРСС."""
     issues: List[AuditIssue] = list()
@@ -223,7 +223,7 @@ def check_duplicate_lsr_in_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
                     filename=ssrss["filename"],
                     doc_type="ССРСС",
                     smeta_num=ssrss.get("full_num", ""),
-                    check_name=GROUP,
+                    check_name="Отсутствие дублирования одного ЛСР в строках ССРСС",
                     description=f"В ССРСС обнаружено дублирование локального сметного расчета ({num}{suffix}) — указан {cnt} раз(а)",
                     expected="1",
                     actual=str(cnt),
@@ -232,7 +232,7 @@ def check_duplicate_lsr_in_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
     return issues
 
 
-@register_rule(code="CC-01-06", name="Проверка наличия повторяющихся ОСР, указанных в ССРСС", stage=STAGE, group=GROUP)
+@register_rule(code="CC-01-06", name="Отсутствие дублирования одного ОСР в строках ССРСС", stage=STAGE, group=GROUP)
 def check_duplicate_osr_in_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
     """Выявляет дублирование одного и того же ОСР (с учётом доб./искл.) в строках ССРСС."""
     issues: List[AuditIssue] = list()
@@ -252,14 +252,14 @@ def check_duplicate_osr_in_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
                     filename=ssrss["filename"],
                     doc_type="ССРСС",
                     smeta_num=ssrss.get("full_num", ""),
-                    check_name=GROUP,
+                    check_name="Отсутствие дублирования одного ОСР в строках ССРСС",
                     description=f"В ССРСС обнаружено дублирование объектного сметного расчета ({num}{suffix}) — указан {cnt} раз(а)",
                     expected="1",
                     actual=str(cnt),
                     severity="Ошибка",
                 ))
     return issues
-@register_rule(code="CC-01-07", name="Проверка оформления ЛСР и ОСР в ССРСС", stage=STAGE, group=GROUP)
+@register_rule(code="CC-01-07", name="Корректность формата шифров ЛСР/ОСР в графе обоснования ССРСС", stage=STAGE, group=GROUP)
 def check_lsr_osr_formatting_in_ssrss(package: dict, ctx: dict) -> List[AuditIssue]:
     """Проверяет корректность формата шифра/номера ЛСР и ОСР в графе обоснования ССРСС."""
     issues: List[AuditIssue] = list()
@@ -275,7 +275,7 @@ def check_lsr_osr_formatting_in_ssrss(package: dict, ctx: dict) -> List[AuditIss
                     doc_type="ССРСС",
                     smeta_num=ssrss.get("full_num", ""),
                     position=str(item.get("num", "")),
-                    check_name=GROUP,
+                    check_name="Корректность формата шифров ЛСР/ОСР в графе обоснования ССРСС",
                     description=f"В позиции ССРСС №{item.get('num')} ({item.get('name')}) не заполнено обоснование (номер ЛСР/ОСР)",
                     expected="Номер формата XX-XX или XX-XX-XX",
                     actual="Пусто",
@@ -290,7 +290,7 @@ def check_lsr_osr_formatting_in_ssrss(package: dict, ctx: dict) -> List[AuditIss
                     doc_type="ССРСС",
                     smeta_num=ssrss.get("full_num", ""),
                     position=str(item.get("num", "")),
-                    check_name=GROUP,
+                    check_name="Корректность формата шифров ЛСР/ОСР в графе обоснования ССРСС",
                     description=f"Некорректный формат номера ЛСР/ОСР в обосновании позиции ССРСС №{item.get('num')}: '{reason}'",
                     expected="Формат XX-XX или XX-XX-XX",
                     actual=reason,
@@ -299,7 +299,7 @@ def check_lsr_osr_formatting_in_ssrss(package: dict, ctx: dict) -> List[AuditIss
     return issues
 
 
-@register_rule(code="CC-01-08", name="Проверка соответствия уровня цен в сметных документах", stage=STAGE, group=GROUP)
+@register_rule(code="CC-01-08", name="Единообразие уровня цен (базисный / текущий) между ССРСС, ОСР и ЛСР", stage=STAGE, group=GROUP)
 def check_price_level_consistency(package: dict, ctx: dict) -> List[AuditIssue]:
     """Проверяет согласованность уровня цен (базисный/текущий) между ССРСС, ОСР и ЛСР."""
     issues: List[AuditIssue] = list()
@@ -321,7 +321,7 @@ def check_price_level_consistency(package: dict, ctx: dict) -> List[AuditIssue]:
                     filename=osr["filename"],
                     doc_type="ОСР",
                     smeta_num=osr.get("full_num", ""),
-                    check_name=GROUP,
+                    check_name="Единообразие уровня цен (базисный / текущий) между ССРСС, ОСР и ЛСР",
                     description=f"Уровень цен ОСР ({lvl_names.get(osr_lvl, osr_lvl)}) не соответствует уровню цен ССРСС ({lvl_names.get(expected_lvl, expected_lvl)})",
                     expected=lvl_names.get(expected_lvl, expected_lvl),
                     actual=lvl_names.get(osr_lvl, osr_lvl),
@@ -331,7 +331,7 @@ def check_price_level_consistency(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CC-01-09",
-    name="Проверка принадлежности шифров ЛСР к объектному сметному расчету (ОСР)",
+    name="Соответствие объектного префикса ЛСР номеру ОСР",
     stage=STAGE,
     group=GROUP,
 )
@@ -354,7 +354,7 @@ def check_lsr_prefix_matches_osr(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ОСР",
                         smeta_num=osr.get("full_num", ""),
                         position=str(item.get("num", "")),
-                        check_name="Проверка принадлежности шифров ЛСР к объектному сметному расчету (ОСР)",
+                        check_name="Соответствие объектного префикса ЛСР номеру ОСР",
                         description=(
                             f"Локальный сметный расчет ({lsr_short}) включен в ОСР ({osr_short}), "
                             f"но его префикс объекта не соответствует номеру ОСР."
@@ -369,7 +369,7 @@ def check_lsr_prefix_matches_osr(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CC-01-10",
-    name="Проверка обоснований сметных расчетов на отдельные виды затрат (СРоЗ) в ССРСС",
+    name="Наличие шифров и файлов расчетов на отдельные виды затрат (СРоЗ) в ССРСС",
     stage=STAGE,
     group=GROUP,
 )
@@ -398,7 +398,7 @@ def check_ssrss_cost_calculations(package: dict, ctx: dict) -> List[AuditIssue]:
                             doc_type="ССРСС",
                             smeta_num=ssr.get("full_num", ""),
                             position=f"Глава {ch.get('num')}, поз. {row.get('num', '')}",
-                            check_name="Проверка обоснований сметных расчетов на отдельные виды затрат (СРоЗ) в ССРСС",
+                            check_name="Наличие шифров и файлов расчетов на отдельные виды затрат (СРоЗ) в ССРСС",
                             description=f"Для сметного расчета «{row.get('name', '')}» в ССРСС не указано обоснование.",
                             expected="Указание номера/шифра расчета СРоЗ",
                             actual="Пусто",
@@ -415,7 +415,7 @@ def check_ssrss_cost_calculations(package: dict, ctx: dict) -> List[AuditIssue]:
                             doc_type="ССРСС",
                             smeta_num=ssr.get("full_num", ""),
                             position=f"Глава {ch.get('num')}, поз. {row.get('num', '')}",
-                            check_name="Проверка обоснований сметных расчетов на отдельные виды затрат (СРоЗ) в ССРСС",
+                            check_name="Наличие шифров и файлов расчетов на отдельные виды затрат (СРоЗ) в ССРСС",
                             description=f"Файл сметного расчета «{link}», указанный в ССРСС, отсутствует в пакете.",
                             expected=link,
                             actual="Отсутствует в пакете",

@@ -30,8 +30,8 @@ import re
 from typing import List, Tuple
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Этап 3. Проверка расчетов"
-GROUP = "Проверка соответствия методическим рекомендациям"
+STAGE = "Этап 2. Математический и индексный аудит расчетов"
+GROUP = "Соблюдение методических ограничений (Методики № 421/пр, № 571/пр, № 648/пр)"
 
 TRANSPORT_PREFIXES = ("ФССЦПГ", "ТССЦПГ", "ПЕРЕВОЗ", "ПГ_", "ПГ-")
 DISMANTLE_VALS = (0.5, 0.6, 0.7, 0.8)
@@ -80,7 +80,7 @@ def _is_capital_repair_project(package: dict, lsr: dict) -> bool:
 # ==============================================================================
 @register_rule(
     code="CALC-13-01",
-    name="В ЛСР включены недопустимые расценки",
+    name="Запрет применения ФЕР/ТЕР в сметах РИМ (ФСНБ-2022)",
     stage=STAGE,
     group=GROUP,
 )
@@ -115,7 +115,7 @@ def calc_13_01_forbidden_norms_in_lsr(package: dict, ctx: dict) -> List[AuditIss
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="В ЛСР включены недопустимые расценки",
+                        check_name="Запрет применения ФЕР/ТЕР в сметах РИМ (ФСНБ-2022)",
                         description=(
                             f"В ЛСР ({lsr_num}), составленном ресурсно-индексным методом в базе ФСНБ-2022, "
                             f"в позиции {pos} применена недопустимая расценка ({code})."
@@ -132,7 +132,7 @@ def calc_13_01_forbidden_norms_in_lsr(package: dict, ctx: dict) -> List[AuditIss
 # ==============================================================================
 @register_rule(
     code="CALC-13-02",
-    name="Проверка допустимости применения коэффициентов к затратам на перевозку",
+    name="Запрет начисления поправок на перевозку грузов (п. 63 Методики № 421/пр)",
     stage=STAGE,
     group=GROUP,
 )
@@ -175,7 +175,7 @@ def calc_13_02_transport_coefficients_allowed(package: dict, ctx: dict) -> List[
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Проверка допустимости применения коэффициентов к затратам на перевозку",
+                            check_name="Запрет начисления поправок на перевозку грузов (п. 63 Методики № 421/пр)",
                             description=(
                                 f"В позиции перевозки {pos} ({code}) ЛСР ({lsr_num}) применен недопустимый "
                                 f"поправочный коэффициент: «{reason or name}»."
@@ -192,7 +192,7 @@ def calc_13_02_transport_coefficients_allowed(package: dict, ctx: dict) -> List[
 # ==============================================================================
 @register_rule(
     code="CALC-13-03",
-    name="Проверка множественного применения коэффициентов при демонтаже",
+    name="Запрет дублирования демонтажных коэффициентов в одной позиции (Методика № 571/пр)",
     stage=STAGE,
     group=GROUP,
 )
@@ -227,7 +227,7 @@ def calc_13_03_multiple_dismantle_coefficients(package: dict, ctx: dict) -> List
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка множественного применения коэффициентов при демонтаже",
+                        check_name="Запрет дублирования демонтажных коэффициентов в одной позиции (Методика № 571/пр)",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) одновременно применено несколько "
                             f"демонтажных коэффициентов ({len(dismantle_rows)} шт.): {labels}."
@@ -244,7 +244,7 @@ def calc_13_03_multiple_dismantle_coefficients(package: dict, ctx: dict) -> List
 # ==============================================================================
 @register_rule(
     code="CALC-13-04",
-    name="Проверка одновременного применения поправок на капремонт и демонтаж",
+    name="Запрет одновременного применения поправок на капремонт (п. 586) и демонтажа",
     stage=STAGE,
     group=GROUP,
 )
@@ -288,7 +288,7 @@ def calc_13_04_cap_repair_and_dismantle_conflict(package: dict, ctx: dict) -> Li
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка одновременного применения поправок на капремонт и демонтаж",
+                        check_name="Запрет одновременного применения поправок на капремонт (п. 586) и демонтажа",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) одновременно применены поправка на "
                             f"капитальный ремонт (п. 586 Методики № 421/пр) и демонтажные работы/коэффициенты."
@@ -305,7 +305,7 @@ def calc_13_04_cap_repair_and_dismantle_conflict(package: dict, ctx: dict) -> Li
 # ==============================================================================
 @register_rule(
     code="CALC-13-05",
-    name="Проверка применения поправок, предусмотренных методикой 571",
+    name="Запрет применения демонтажных поправок 571/пр к ремонтным сборникам ГЭСНр/ФЕРр",
     stage=STAGE,
     group=GROUP,
 )
@@ -344,7 +344,7 @@ def calc_13_05_methodology_571_on_repair_norms(package: dict, ctx: dict) -> List
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка применения поправок, предусмотренных методикой 571",
+                        check_name="Запрет применения демонтажных поправок 571/пр к ремонтным сборникам ГЭСНр/ФЕРр",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) к ремонтно-строительной норме (ГЭСНр/ФЕРр) "
                             f"применена демонтажная поправка по Методике № 571/пр: {labels}."
@@ -361,7 +361,7 @@ def calc_13_05_methodology_571_on_repair_norms(package: dict, ctx: dict) -> List
 # ==============================================================================
 @register_rule(
     code="CALC-13-06",
-    name="Проверка применения поправок, предусмотренных методикой 648",
+    name="Запрет применения поправок Методики № 648/пр в сметах РИМ (ФСНБ-2022)",
     stage=STAGE,
     group=GROUP,
 )
@@ -401,7 +401,7 @@ def calc_13_06_methodology_648_in_rim(package: dict, ctx: dict) -> List[AuditIss
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Проверка применения поправок, предусмотренных методикой 648",
+                            check_name="Запрет применения поправок Методики № 648/пр в сметах РИМ (ФСНБ-2022)",
                             description=(
                                 f"В позиции {pos} ({code}) ЛСР ({lsr_num}), составленной в базе ФСНБ-2022 (РИМ), "
                                 f"применена поправка по Методике № 648/пр (предназначенной для ФЕР): «{reason or name}»."
@@ -418,7 +418,7 @@ def calc_13_06_methodology_648_in_rim(package: dict, ctx: dict) -> List[AuditIss
 # ==============================================================================
 @register_rule(
     code="CALC-13-07",
-    name="Проверка условия (капитальный ремонт) применения коэффициентов к НР и СП",
+    name="Запрет понижающих коэффициентов к НР/СП для капремонта на новом строительстве",
     stage=STAGE,
     group=GROUP,
 )
@@ -456,7 +456,7 @@ def calc_13_07_cap_repair_condition_for_nr_sp(package: dict, ctx: dict) -> List[
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Проверка условия (капитальный ремонт) применения коэффициентов к НР и СП",
+                            check_name="Запрет понижающих коэффициентов к НР/СП для капремонта на новом строительстве",
                             description=(
                                 f"В позиции {pos} ({code}) ЛСР ({lsr_num}) к {label} применен коэффициент "
                                 f"для капитального ремонта ({reasons}), хотя объект не относится к капитальному ремонту."

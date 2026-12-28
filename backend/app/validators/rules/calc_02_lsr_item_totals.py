@@ -2,8 +2,8 @@ import re
 from typing import List, Optional, Tuple
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Этап 3. Проверка расчетов"
-GROUP = "Проверка расчета итогового значения позиции ЛСР"
+STAGE = "Этап 2. Математический и индексный аудит расчетов"
+GROUP = "Баланс стоимости отдельных строк ЛСР, доплат ОТМ и ненормируемых ресурсов"
 
 RUB_TOLERANCE = 0.02
 AUX_PERCENT_DEFAULT = 2.0
@@ -51,7 +51,7 @@ def _refined_resources_totals(item: dict) -> Tuple[float, float]:
 
 @register_rule(
     code="CALC-02-02",
-    name="Проверка расчета величины вспомогательных ненормируемых ресурсов",
+    name="Расчет вспомогательных ненормируемых ресурсов по п. 75 Методики № 421/пр (2% / 3%)",
     stage=STAGE,
     group=GROUP,
 )
@@ -161,7 +161,7 @@ def calc_02_02_auxiliary_unnormalized_resources(package: dict, ctx: dict) -> Lis
                                 doc_type="ЛСР",
                                 smeta_num=lsr_num,
                                 position=pos,
-                                check_name="Проверка расчета величины вспомогательных ненормируемых ресурсов",
+                                check_name="Расчет вспомогательных ненормируемых ресурсов по п. 75 Методики № 421/пр (2% / 3%)",
                                 description=(
                                     f"В позиции {pos} ({code}) ЛСР ({lsr_num}) стоимость вспомогательных "
                                     f"ненормируемых ресурсов ({r_code}) не соответствует {pct:g}% от {base_label} ({base_val:.2f} руб.)."
@@ -188,7 +188,7 @@ def calc_02_02_auxiliary_unnormalized_resources(package: dict, ctx: dict) -> Lis
                                 doc_type="ЛСР",
                                 smeta_num=lsr_num,
                                 position=pos,
-                                check_name="Проверка расчета величины вспомогательных ненормируемых ресурсов",
+                                check_name="Расчет вспомогательных ненормируемых ресурсов по п. 75 Методики № 421/пр (2% / 3%)",
                                 description=(
                                     f"В позиции {pos} ({code}) ЛСР ({lsr_num}) величина вспомогательных "
                                     f"ненормируемых ресурсов не соответствует {pct:g}% от базы материалов ({base_mat:.2f} руб.)."
@@ -203,7 +203,7 @@ def calc_02_02_auxiliary_unnormalized_resources(package: dict, ctx: dict) -> Lis
 
 @register_rule(
     code="CALC-02-03",
-    name="Проверка расчета доплат к оплате труда машинистов",
+    name="Арифметика доплат к оплате труда машинистов (БИМ)",
     stage=STAGE,
     group=GROUP,
 )
@@ -240,7 +240,7 @@ def calc_02_03_machinist_surcharges(package: dict, ctx: dict) -> List[AuditIssue
                                 doc_type="ЛСР",
                                 smeta_num=lsr_num,
                                 position=pos,
-                                check_name="Проверка расчета доплат к оплате труда машинистов",
+                                check_name="Арифметика доплат к оплате труда машинистов (БИМ)",
                                 description=(
                                     f"В позиции {pos} ({code}) ЛСР ({lsr_num}) сумма доплаты «{sc_name}» "
                                     f"не соответствует расчету от ОТМ ({base_val:.2f} руб.)."
@@ -255,7 +255,7 @@ def calc_02_03_machinist_surcharges(package: dict, ctx: dict) -> List[AuditIssue
 
 @register_rule(
     code="CALC-02-04",
-    name="Проверка расчета итогового значения сметной стоимости по позиции (расценка) в базисном уровне цен",
+    name="Итоговый баланс строки расценки в базисном уровне цен (ПЗ + НР + СП)",
     stage=STAGE,
     group=GROUP,
 )
@@ -302,7 +302,7 @@ def calc_02_04_norm_position_total_base(package: dict, ctx: dict) -> List[AuditI
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка расчета итогового значения сметной стоимости по позиции (расценка)",
+                        check_name="Итоговый баланс строки расценки в базисном уровне цен (ПЗ + НР + СП)",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) итоговая базисная стоимость ({total_base:.2f} руб.) "
                             f"не равна сумме ПЗ ({direct_base:.2f}), НР ({nr_base:.2f}), СП ({sp_base:.2f}) и ресурсов вне нормы ({extra_base:.2f})."
@@ -317,7 +317,7 @@ def calc_02_04_norm_position_total_base(package: dict, ctx: dict) -> List[AuditI
 
 @register_rule(
     code="CALC-02-05",
-    name="Проверка расчета итогового значения сметной стоимости по позиции (расценка) в текущем уровне цен",
+    name="Итоговый баланс строки расценки в текущем уровне цен",
     stage=STAGE,
     group=GROUP,
 )
@@ -371,7 +371,7 @@ def calc_02_05_norm_position_total_current(package: dict, ctx: dict) -> List[Aud
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка расчета итогового значения сметной стоимости по позиции (расценка)",
+                        check_name="Итоговый баланс строки расценки в текущем уровне цен",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) итоговая текущая стоимость ({total_cur:.2f} руб.) "
                             f"не равна сумме ПЗ ({direct_cur:.2f}), НР ({nr_cur:.2f}), СП ({sp_cur:.2f}) и ресурсов вне нормы ({extra_cur:.2f})."
@@ -386,7 +386,7 @@ def calc_02_05_norm_position_total_current(package: dict, ctx: dict) -> List[Aud
 
 @register_rule(
     code="CALC-02-06",
-    name="Проверка расчета стоимости ресурса в текущем уровне цен",
+    name="Арифметика самостоятельной ресурсной строки в текущих ценах",
     stage=STAGE,
     group=GROUP,
 )
@@ -422,7 +422,7 @@ def calc_02_06_resource_current_cost(package: dict, ctx: dict) -> List[AuditIssu
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка расчета стоимости ресурса в текущем уровне цен",
+                        check_name="Арифметика самостоятельной ресурсной строки в текущих ценах",
                         description=(
                             f"В ресурсной позиции {pos} ({code}) ЛСР ({lsr_num}) стоимость в текущем уровне цен "
                             f"({total_cur:.2f} руб.) не соответствует произведению расхода ({qty:g}), "
@@ -438,7 +438,7 @@ def calc_02_06_resource_current_cost(package: dict, ctx: dict) -> List[AuditIssu
 
 @register_rule(
     code="CALC-02-07",
-    name="Проверка расчета стоимости ресурса ФРСН в базисном уровне цен (по цене и расходу)",
+    name="Арифметика ресурсной строки ФРСН в базисных ценах (БИМ)",
     stage=STAGE,
     group=GROUP,
 )
@@ -480,7 +480,7 @@ def calc_02_07_frsn_resource_base_cost_by_price(package: dict, ctx: dict) -> Lis
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка расчета стоимости ресурса ФРСН в базисном уровне цен",
+                        check_name="Арифметика ресурсной строки ФРСН в базисных ценах (БИМ)",
                         description=(
                             f"В ресурсной позиции {pos} ({code}) ЛСР ({lsr_num}) базисная стоимость "
                             f"({total_base:.2f} руб.) не соответствует произведению расхода ({qty:g}), "
@@ -495,7 +495,7 @@ def calc_02_07_frsn_resource_base_cost_by_price(package: dict, ctx: dict) -> Lis
 
 @register_rule(
     code="CALC-02-08",
-    name="Проверка расчета стоимости ресурса ФРСН в базисном уровне цен (по норме расхода и объему)",
+    name="Контроль общего расхода ресурса (Объем × Норма расхода × Коэф.)",
     stage=STAGE,
     group=GROUP,
 )
@@ -541,7 +541,7 @@ def calc_02_08_frsn_resource_base_cost_by_consumption(package: dict, ctx: dict) 
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка расчета стоимости ресурса ФРСН в базисном уровне цен",
+                        check_name="Контроль общего расхода ресурса (Объем × Норма расхода × Коэф.)",
                         description=(
                             f"В ресурсной позиции {pos} ({code}) ЛСР ({lsr_num}) общий расход ресурса ({qty_total:g}) "
                             f"не равен произведению объема работ ({work_qty:g}), нормы расхода ({qty_per_unit:g}) и коэффициента ({coeff_qty:g})."

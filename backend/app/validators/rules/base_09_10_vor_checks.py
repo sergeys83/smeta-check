@@ -2,14 +2,14 @@ from pathlib import Path
 from typing import List, Set
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Сверка с Базой"
+STAGE = "Этап 1. Аудит нормативной базы и состава сметных позиций"
 
-GROUP_VOR_LINKS = "Проверка наличия ссылок на файл ведомости объемов работ"
-GROUP_VOR_COMPLETENESS = "Проверка комплектности ВОР"
+GROUP_VOR_LINKS = "Контроль привязки позиций ЛСР к ведомостям объемов работ (ВОР)"
+GROUP_VOR_COMPLETENESS = "Контроль идентификаторов обоснований (<FileID>) и сквозной нумерации ВОР"
 
 @register_rule(
     code="BASE-09-01",
-    name="Проверка наличия ссылок на файл ведомости объемов работ",
+    name="Наличие ссылок на позиции ВОР (<QTF>) в строках локальной сметы",
     stage=STAGE,
     group=GROUP_VOR_LINKS,
 )
@@ -84,7 +84,7 @@ def base_09_01_vor_file_links_presence(package: dict, ctx: dict) -> List[AuditIs
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position="Все позиции ЛСР",
-                    check_name="Проверка наличия ссылок на файл ведомости объемов работ",
+                    check_name="Наличие ссылок на позиции ВОР (<QTF>) в строках локальной сметы",
                     description=(
                         f"Во всем файле ЛСР ({lsr_num}) отсутствуют ссылки на файл ведомости "
                         f"объемов работ (<QTF>/<FileNameQTF>)."
@@ -106,7 +106,7 @@ def base_09_01_vor_file_links_presence(package: dict, ctx: dict) -> List[AuditIs
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=joined_work,
-                        check_name="Проверка наличия ссылок на файл ведомости объемов работ",
+                        check_name="Наличие ссылок на позиции ВОР (<QTF>) в строках локальной сметы",
                         description=(
                             f"В ЛСР ({lsr_num}) частично не заполнены ссылки на файл ведомости объемов работ "
                             f"(<QTF>/<FileNameQTF>) в расценках: {joined_work}."
@@ -127,9 +127,9 @@ def base_09_01_vor_file_links_presence(package: dict, ctx: dict) -> List[AuditIs
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=joined_res,
-                        check_name="Проверка наличия ссылок на файл ведомости объемов работ",
+                        check_name="Наличие ссылок на позиции ВОР (<QTF>) в строках локальной сметы",
                         description=(
-                            f"Уведомление. Отсутствуют ссылки на файл ведомости объемов работ в позициях ЛСР ({joined_res})"
+                            f"Для ресурсных позиций ЛСР не заполнены ссылки на ведомость объемов работ (<QTF>) ({joined_res})"
                         ),
                         expected="Указание имени файла ВОР и номера позиции в блоке <QTF>",
                         actual=f"Отсутствуют ссылки в поз.: {joined_res}",
@@ -148,7 +148,7 @@ def base_09_01_vor_file_links_presence(package: dict, ctx: dict) -> List[AuditIs
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position=joined_missing,
-                    check_name="Проверка наличия ссылок на файл ведомости объемов работ",
+                    check_name="Наличие ссылок на позиции ВОР (<QTF>) в строках локальной сметы",
                     description=(
                         f"В ЛСР ({lsr_num}) в поз. {joined_missing} указана ссылка на файл ВОР "
                         f"«{ref_file}», который отсутствует в загруженном пакете документов."
@@ -165,7 +165,7 @@ def base_09_01_vor_file_links_presence(package: dict, ctx: dict) -> List[AuditIs
 
 @register_rule(
     code="BASE-09-02",
-    name="Проверка идентификатора файла обоснования",
+    name="Валидация идентификаторов файлов обоснований (<FileID>) в позициях ВОР",
     stage=STAGE,
     group=GROUP_VOR_COMPLETENESS,
 )
@@ -200,7 +200,7 @@ def base_09_02_vor_justification_file_id(package: dict, ctx: dict) -> List[Audit
                             doc_type="ВОР",
                             smeta_num=vor_num,
                             position=f"Файл № {idx}",
-                            check_name="Проверка идентификатора файла обоснования",
+                            check_name="Валидация идентификаторов файлов обоснований (<FileID>) в позициях ВОР",
                             description=(
                                 f"В разделе <Files> ВОР ({vor_num}) у файла «{f_name or f'№ {idx}'}» "
                                 f"не заполнен идентификатор (<ID>)."
@@ -222,7 +222,7 @@ def base_09_02_vor_justification_file_id(package: dict, ctx: dict) -> List[Audit
                             doc_type="ВОР",
                             smeta_num=vor_num,
                             position=f"Файл ID={f_id}",
-                            check_name="Проверка идентификатора файла обоснования",
+                            check_name="Валидация идентификаторов файлов обоснований (<FileID>) в позициях ВОР",
                             description=(
                                 f"В разделе <Files> ВОР ({vor_num}) обнаружен дублирующийся "
                                 f"идентификатор файла обоснования <ID> = «{f_id}»."
@@ -258,7 +258,7 @@ def base_09_02_vor_justification_file_id(package: dict, ctx: dict) -> List[Audit
                                 doc_type="ВОР",
                                 smeta_num=vor_num,
                                 position=pos,
-                                check_name="Проверка идентификатора файла обоснования",
+                                check_name="Валидация идентификаторов файлов обоснований (<FileID>) в позициях ВОР",
                                 description=(
                                     f"В позиции {pos} («{name[:70]}») ВОР ({vor_num}) ссылка на обоснование "
                                     f"не содержит идентификатор файла (<FileID>)."
@@ -278,7 +278,7 @@ def base_09_02_vor_justification_file_id(package: dict, ctx: dict) -> List[Audit
                                 doc_type="ВОР",
                                 smeta_num=vor_num,
                                 position=pos,
-                                check_name="Проверка идентификатора файла обоснования",
+                                check_name="Валидация идентификаторов файлов обоснований (<FileID>) в позициях ВОР",
                                 description=(
                                     f"В позиции {pos} («{name[:70]}») ВОР ({vor_num}) указан несуществующий "
                                     f"идентификатор файла обоснования <FileID> = «{f_id}» (отсутствует в <Files>)."
@@ -298,7 +298,7 @@ def base_09_02_vor_justification_file_id(package: dict, ctx: dict) -> List[Audit
                         doc_type="ВОР",
                         smeta_num=vor_num,
                         position=pos,
-                        check_name="Проверка идентификатора файла обоснования",
+                        check_name="Валидация идентификаторов файлов обоснований (<FileID>) в позициях ВОР",
                         description=(
                             f"В позиции {pos} («{name[:70]}») ВОР ({vor_num}) отсутствуют корректные "
                             f"ссылки на файлы обоснования объемов работ (<Links>/<Link>/<FileID>)."
@@ -313,7 +313,7 @@ def base_09_02_vor_justification_file_id(package: dict, ctx: dict) -> List[Audit
 
 @register_rule(
     code="BASE-09-03",
-    name="Проверка нумерации позиций ВОР",
+    name="Контроль уникальности и сквозной нумерации позиций в файле ВОР",
     stage=STAGE,
     group=GROUP_VOR_COMPLETENESS,
 )
@@ -346,7 +346,7 @@ def base_09_03_vor_items_numbering(package: dict, ctx: dict) -> List[AuditIssue]
                         doc_type="ВОР",
                         smeta_num=vor_num,
                         position=f"Строка {row_idx}",
-                        check_name="Проверка нумерации позиций ВОР",
+                        check_name="Контроль уникальности и сквозной нумерации позиций в файле ВОР",
                         description=f"В ВОР ({vor_num}) у позиции в строке {row_idx} не заполнен номер (<Num>).",
                         expected=str(expected_work_num) if not is_sub else "Номер ресурса",
                         actual="Пусто",
@@ -373,7 +373,7 @@ def base_09_03_vor_items_numbering(package: dict, ctx: dict) -> List[AuditIssue]
                         doc_type="ВОР",
                         smeta_num=vor_num,
                         position=raw_num,
-                        check_name="Проверка нумерации позиций ВОР",
+                        check_name="Контроль уникальности и сквозной нумерации позиций в файле ВОР",
                         description=f"В ВОР ({vor_num}) обнаружен дублирующийся номер позиции «{raw_num}».",
                         expected="Уникальная сквозная нумерация позиций ВОР",
                         actual=f"Дубликат номера {raw_num}",
@@ -394,7 +394,7 @@ def base_09_03_vor_items_numbering(package: dict, ctx: dict) -> List[AuditIssue]
                             doc_type="ВОР",
                             smeta_num=vor_num,
                             position=raw_num,
-                            check_name="Проверка нумерации позиций ВОР",
+                            check_name="Контроль уникальности и сквозной нумерации позиций в файле ВОР",
                             description=(
                                 f"В ВОР ({vor_num}) нарушена сквозная нумерация позиций: "
                                 f"ожидался номер {expected_work_num}, указан {num_int}."

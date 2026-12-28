@@ -16,7 +16,7 @@ import re
 from typing import Dict, List, Optional
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Этап 3. Проверка расчетов"
+STAGE = "Этап 2. Математический и индексный аудит расчетов"
 GROUP = "Справочная проверка уточнения позиций"
 
 QTY_REL_TOLERANCE = 1e-4
@@ -69,7 +69,7 @@ def _collect_refined_groups(item: dict) -> List[tuple[dict, List[dict]]]:
 # ==============================================================================
 @register_rule(
     code="REF-01-01",
-    name="Проверка возможности сравнения расхода обобщенного и уточненного ресурса",
+    name="Сопоставимость единиц измерения неучтенного и уточняющего ресурсов",
     stage=STAGE,
     group=GROUP,
 )
@@ -112,7 +112,7 @@ def ref_01_01_comparable_units(package: dict, ctx: dict) -> List[AuditIssue]:
                                 doc_type="ЛСР",
                                 smeta_num=lsr_num,
                                 position=pos,
-                                check_name="Проверка возможности сравнения расхода обобщенного и уточненного ресурса",
+                                check_name="Сопоставимость единиц измерения неучтенного и уточняющего ресурсов",
                                 description=(
                                     f"В позиции ({pos}) невозможно сравнить расход обобщенного ресурса "
                                     f"«{u_code}» ({u_unit_raw}) и уточненного ресурса «{r_code}» ({r_unit_raw}) "
@@ -131,7 +131,7 @@ def ref_01_01_comparable_units(package: dict, ctx: dict) -> List[AuditIssue]:
 # ==============================================================================
 @register_rule(
     code="REF-01-02",
-    name="Проверка соответствия расхода уточненных ресурсов",
+    name="Сверка суммарного расхода уточняющих ресурсов по IDResourceLink с нормой расценки",
     stage=STAGE,
     group=GROUP,
 )
@@ -178,7 +178,7 @@ def ref_01_02_refined_consumption_match(package: dict, ctx: dict) -> List[AuditI
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Проверка соответствия расхода уточненных ресурсов",
+                            check_name="Сверка суммарного расхода уточняющих ресурсов по IDResourceLink с нормой расценки",
                             description=(
                                 f"В позиции ({pos}) суммарный расход уточненных ресурсов ({ref_codes}) "
                                 f"составляет {actual_qty:g} {unacc.get('unit') or ''}, что отличается от расхода "

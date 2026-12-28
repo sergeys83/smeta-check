@@ -1,8 +1,8 @@
 from typing import List
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Этап 3. Проверка расчетов"
-GROUP = "Проверка расчета стоимости ресурсных позиций, уточняющих «открытые» позиции норматива"
+STAGE = "Этап 2. Математический и индексный аудит расчетов"
+GROUP = "Арифметика уточняющих ресурсов и перевозки для открытых расценок"
 
 RUB_TOLERANCE = 0.02
 QTY_REL_TOLERANCE = 1e-4

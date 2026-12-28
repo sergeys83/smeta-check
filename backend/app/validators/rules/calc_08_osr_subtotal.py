@@ -1,8 +1,8 @@
 from typing import Dict, List
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Этап 3. Проверка расчетов"
-GROUP = "Проверка расчета подытогов ОСР"
+STAGE = "Этап 2. Математический и индексный аудит расчетов"
+GROUP = "Баланс подытогов и лимитированных затрат (ВЗиС, ЗУ) объектной сметы"
 
 RUB_TOLERANCE = 0.02
 

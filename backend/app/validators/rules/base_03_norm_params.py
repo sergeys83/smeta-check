@@ -14,8 +14,8 @@ from app.validators.rules.snb_helpers import (
     is_pnr_item,
 )
 
-STAGE = "Сверка с Базой"
-GROUP = "Проверка параметров сметных нормативов (ГЭСН, ФЕР)"
+STAGE = "Этап 1. Аудит нормативной базы и состава сметных позиций"
+GROUP = "Сверка базисных показателей и ресурсного состава расценок"
 
 PRICE_TOLERANCE = 0.02
 QTY_REL_TOLERANCE = 1e-4
@@ -62,7 +62,7 @@ def _is_db_norm_open(db_res_list: List[dict]) -> bool:
 
 @register_rule(
     code="BASE-03-01",
-    name='Некорректное определение "открытых" позиций норматива в структуре xml-файла',
+    name="Контроль статуса «открытой» расценки в структуре XML",
     stage=STAGE,
     group=GROUP,
 )
@@ -112,7 +112,7 @@ def base_03_01_open_positions_xml(package: dict, ctx: dict) -> List[AuditIssue]:
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name='Некорректное определение "открытых" позиций норматива в структуре xml-файла',
+                            check_name="Контроль статуса «открытой» расценки в структуре XML",
                             description=(
                                 f"Статус «открытости» расценки {code} в позиции {pos} ЛСР ({lsr_num}) "
                                 f"не соответствует эталонной базе ФСНБ."
@@ -127,7 +127,7 @@ def base_03_01_open_positions_xml(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-03-02",
-    name="Проверка добавления в закрытую расценку дополнительных ресурсов",
+    name="Запрет на добавление и замену ресурсов внутри закрытой расценки",
     stage=STAGE,
     group=GROUP,
 )
@@ -199,7 +199,7 @@ def base_03_02_extra_resources_in_closed_norm(package: dict, ctx: dict) -> List[
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position=pos,
-                    check_name="Проверка добавления в закрытую расценку дополнительных ресурсов",
+                    check_name="Запрет на добавление и замену ресурсов внутри закрытой расценки",
                     description=(
                         f"В закрытой расценке {code} (поз. {pos} ЛСР {lsr_num}) выполнена замена "
                         f"учтенного ресурса ({replaced_str}) на ресурс ({added_str}), что не допускается по Методике № 421/пр."
@@ -219,7 +219,7 @@ def base_03_02_extra_resources_in_closed_norm(package: dict, ctx: dict) -> List[
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position=pos,
-                    check_name="Проверка добавления в закрытую расценку дополнительных ресурсов",
+                    check_name="Запрет на добавление и замену ресурсов внутри закрытой расценки",
                     description=(
                         f"В состав закрытой расценки {code} (поз. {pos} ЛСР {lsr_num}) добавлены "
                         f"дополнительные ресурсы, не предусмотренные нормативом ФСНБ: {added_str}."
@@ -284,7 +284,7 @@ def _check_unit_metric(
 
 @register_rule(
     code="BASE-03-03",
-    name="Проверка величины оплаты труда машинистов на единицу измерителя единичной расценки",
+    name="Сверка базисной оплаты труда машинистов (ОТм) на единицу расценки",
     stage=STAGE,
     group=GROUP,
 )
@@ -301,7 +301,7 @@ def base_03_03_otm_unit_price(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-03-04",
-    name="Проверка величины оплаты труда рабочих на единицу измерителя единичной расценки",
+    name="Сверка базисной оплаты труда рабочих (ОТ) на единицу расценки",
     stage=STAGE,
     group=GROUP,
 )
@@ -318,7 +318,7 @@ def base_03_04_ot_unit_price(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-03-05",
-    name="Проверка величины прямых затрат на единицу измерителя единичной расценки",
+    name="Сверка величины прямых затрат (ПЗ) на единицу расценки",
     stage=STAGE,
     group=GROUP,
 )
@@ -335,7 +335,7 @@ def base_03_05_pz_unit_price(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-03-06",
-    name="Проверка затрат труда машинистов на единицу измерителя единичной расценки",
+    name="Сверка нормативных трудозатрат машинистов (ЗТм) на измеритель",
     stage=STAGE,
     group=GROUP,
 )
@@ -353,7 +353,7 @@ def base_03_06_ztm_unit_qty(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-03-07",
-    name="Проверка затрат труда рабочих на единицу измерителя единичной расценки",
+    name="Сверка нормативных трудозатрат рабочих (ЗТ) на измеритель",
     stage=STAGE,
     group=GROUP,
 )
@@ -370,7 +370,7 @@ def base_03_07_zt_unit_qty(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-03-08",
-    name="Проверка исключения ресурса из состава норматива",
+    name="Контроль правомерности исключения ресурсов из состава расценки",
     stage=STAGE,
     group=GROUP,
 )
@@ -415,7 +415,7 @@ def base_03_08_resource_exclusion(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка исключения ресурса из состава норматива",
+                        check_name="Контроль правомерности исключения ресурсов из состава расценки",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) выполнено исключение ресурса «{raw_r}», "
                             f"который изначально отсутствует в составе эталонного норматива ФСНБ."
@@ -436,7 +436,7 @@ def base_03_08_resource_exclusion(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка исключения ресурса из состава норматива",
+                        check_name="Контроль правомерности исключения ресурсов из состава расценки",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) из состава норматива исключен "
                             f"учтенный ресурс «{raw_r}» ({db_r_name[:70]}), что не допускается по п. 53 Методики № 421/пр."
@@ -451,7 +451,7 @@ def base_03_08_resource_exclusion(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-03-10",
-    name="Проверка соответствия величины расхода ресурса в составе норматива",
+    name="Сверка нормативного расхода ресурса внутри расценки",
     stage=STAGE,
     group=GROUP,
 )
@@ -495,7 +495,7 @@ def base_03_10_resource_consumption(package: dict, ctx: dict) -> List[AuditIssue
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка соответствия величины расхода ресурса в составе норматива",
+                        check_name="Сверка нормативного расхода ресурса внутри расценки",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) норма расхода ресурса «{r_code}» "
                             f"отличается от эталонного значения в ФСНБ."
@@ -511,7 +511,7 @@ def base_03_10_resource_consumption(package: dict, ctx: dict) -> List[AuditIssue
 
 @register_rule(
     code="BASE-03-11",
-    name="Проверка соответствия единицы измерения ресурса в составе норматива",
+    name="Сверка измерителя ресурса внутри расценки с ФСНБ",
     stage=STAGE,
     group=GROUP,
 )
@@ -546,7 +546,7 @@ def base_03_11_resource_unit(package: dict, ctx: dict) -> List[AuditIssue]:
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Проверка соответствия единицы измерения ресурса в составе норматива",
+                            check_name="Сверка измерителя ресурса внутри расценки с ФСНБ",
                             description=(
                                 f"Единица измерения ресурса «{raw_r_code}» в позиции {pos} ЛСР ({lsr_num}) "
                                 f"не соответствует единице измерения в ФСНБ."
@@ -561,7 +561,7 @@ def base_03_11_resource_unit(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-03-12",
-    name="Проверка соответствия измерителя норматива",
+    name="Сверка единицы измерения единичной расценки",
     stage=STAGE,
     group=GROUP,
 )
@@ -584,7 +584,7 @@ def base_03_12_norm_unit_measure(package: dict, ctx: dict) -> List[AuditIssue]:
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position=pos,
-                    check_name="Проверка соответствия измерителя норматива",
+                    check_name="Сверка единицы измерения единичной расценки",
                     description=(
                         f"Измеритель единичной расценки {code} в позиции {pos} ЛСР ({lsr_num}) "
                         f"не соответствует измерителю в эталонной ФСНБ."
@@ -599,7 +599,7 @@ def base_03_12_norm_unit_measure(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-03-13",
-    name="Проверка соответствия наименования норматива",
+    name="Контроль текстового наименования расценки по эталону ФСНБ",
     stage=STAGE,
     group=GROUP,
 )
@@ -622,7 +622,7 @@ def base_03_13_norm_name(package: dict, ctx: dict) -> List[AuditIssue]:
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position=pos,
-                    check_name="Проверка соответствия наименования норматива",
+                    check_name="Контроль текстового наименования расценки по эталону ФСНБ",
                     description=(
                         f"Наименование расценки {code} в позиции {pos} ЛСР ({lsr_num}) "
                         f"отличается от наименования в эталонной базе ФСНБ."
@@ -637,7 +637,7 @@ def base_03_13_norm_name(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-03-14",
-    name="Проверка соответствия наименования ресурса в составе норматива",
+    name="Контроль наименования ресурса внутри расценки по ФСНБ",
     stage=STAGE,
     group=GROUP,
 )
@@ -671,7 +671,7 @@ def base_03_14_resource_name(package: dict, ctx: dict) -> List[AuditIssue]:
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Проверка соответствия наименования ресурса в составе норматива",
+                            check_name="Контроль наименования ресурса внутри расценки по ФСНБ",
                             description=(
                                 f"Наименование ресурса «{raw_r_code}» в позиции {pos} ЛСР ({lsr_num}) "
                                 f"не соответствует эталонному наименованию в СНБ."
@@ -686,7 +686,7 @@ def base_03_14_resource_name(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-03-15",
-    name="Проверка стоимости материалов на единицу измерителя единичной расценки",
+    name="Сверка базисной стоимости материалов (МАТ) на единицу расценки",
     stage=STAGE,
     group=GROUP,
 )
@@ -703,7 +703,7 @@ def base_03_15_mat_unit_price(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-03-16",
-    name="Проверка стоимости эксплуатации машин и механизмов на единицу измерителя единичной расценки",
+    name="Сверка базисной стоимости эксплуатации машин (ЭМ) на измеритель",
     stage=STAGE,
     group=GROUP,
 )

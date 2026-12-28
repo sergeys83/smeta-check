@@ -50,7 +50,7 @@ def warmup_xsd_schemas() -> int:
 
 class AuditIssue(BaseModel):
     rule_code: str = ""
-    stage: str = ""           # Этап проверки (например: "Перекрестные проверки")
+    stage: str = ""           # Этап проверки (например: "Этап 3. Междокументный аудит сметного пакета")
     group: str = ""           # Группа проверок
     filename: str = ""        # Имя файла для фильтрации на фронтенде
     doc_type: str = ""        # Столбец A: Тип (ЛСР, ОСР, ССРСС, КА, ВОР)
@@ -66,7 +66,7 @@ class AuditIssue(BaseModel):
 RULES_CATALOG: Dict[str, dict] = {}
 
 
-def register_rule(code: str, name: str, stage: str = "Перекрестные проверки", group: str = "Общие"):
+def register_rule(code: str, name: str, stage: str = "Этап 3. Междокументный аудит сметного пакета", group: str = "Общие"):
     """Декоратор регистрации правила с иерархией: Этап -> Группа -> Проверка."""
     def decorator(func: Callable) -> Callable:
         RULES_CATALOG[code] = {

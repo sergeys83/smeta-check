@@ -3,8 +3,8 @@ from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Сверка с Базой"
-GROUP = "Проверка заполненности параметров сметных документов"
+STAGE = "Этап 1. Аудит нормативной базы и состава сметных позиций"
+GROUP = "Контроль реквизитов документов, подписантов и привязки уточненных ресурсов"
 
 # Актуальные версии XSD-схем Минстроя России (ФГИС ЦС)
 ACTUAL_SCHEMA_VERSIONS = {
@@ -88,7 +88,7 @@ def _extract_ksr_group(code: str) -> str:
 
 @register_rule(
     code="BASE-08-01",
-    name="Проверка актуальности используемой схемы XSD",
+    name="Соответствие версии XSD-схемы действующим требованиям Минстроя РФ",
     stage=STAGE,
     group=GROUP,
 )
@@ -114,7 +114,7 @@ def base_08_01_xsd_schema_actuality(package: dict, ctx: dict) -> List[AuditIssue
                     doc_type=doc_type,
                     smeta_num=doc_num,
                     position="Заголовок файла",
-                    check_name="Проверка актуальности используемой схемы XSD",
+                    check_name="Соответствие версии XSD-схемы действующим требованиям Минстроя РФ",
                     description=(
                         f"В XML-файле {doc_type} ({doc_num}) не указана версия XSD-схемы "
                         f"в блоке <Meta>/<File>/<SchemaVersion>."
@@ -134,7 +134,7 @@ def base_08_01_xsd_schema_actuality(package: dict, ctx: dict) -> List[AuditIssue
                     doc_type=doc_type,
                     smeta_num=doc_num,
                     position="Заголовок файла",
-                    check_name="Проверка актуальности используемой схемы XSD",
+                    check_name="Соответствие версии XSD-схемы действующим требованиям Минстроя РФ",
                     description=(
                         f"В XML-файле {doc_type} ({doc_num}) использована неактуальная версия XSD-схемы «{schema_ver}»."
                     ),
@@ -148,7 +148,7 @@ def base_08_01_xsd_schema_actuality(package: dict, ctx: dict) -> List[AuditIssue
 
 @register_rule(
     code="BASE-08-02",
-    name="Проверка наличия вида объекта строительства",
+    name="Указание вида объекта строительства в параметрах ПЗ СД",
     stage=STAGE,
     group=GROUP,
 )
@@ -172,7 +172,7 @@ def base_08_02_construction_object_type(package: dict, ctx: dict) -> List[AuditI
                         doc_type=doc_type,
                         smeta_num=doc_num,
                         position="Общие сведения",
-                        check_name="Проверка наличия вида объекта строительства",
+                        check_name="Указание вида объекта строительства в параметрах ПЗ СД",
                         description=(
                             f"В документе {doc_type} ({doc_num}) не заполнен вид объекта строительства "
                             f"(производственного / непроизводственного назначения, линейный объект)."
@@ -189,7 +189,7 @@ def base_08_02_construction_object_type(package: dict, ctx: dict) -> List[AuditI
 
 @register_rule(
     code="BASE-08-03",
-    name="Проверка наличия кода субъекта, ценовой зоны в параметрах КА",
+    name="Заполнение кода субъекта РФ и ценовой зоны в конъюнктурном анализе",
     stage=STAGE,
     group=GROUP,
 )
@@ -211,7 +211,7 @@ def base_08_03_ka_region_and_price_zone(package: dict, ctx: dict) -> List[AuditI
                     doc_type="КА",
                     smeta_num=ka_num,
                     position="Параметры КА",
-                    check_name="Проверка наличия кода субъекта, ценовой зоны в параметрах КА",
+                    check_name="Заполнение кода субъекта РФ и ценовой зоны в конъюнктурном анализе",
                     description=(
                         f"В конъюнктурном анализе ({ka_num}) не заполнен код субъекта РФ "
                         f"(<Region>/<RegionCode>) или ценовая зона."
@@ -226,7 +226,7 @@ def base_08_03_ka_region_and_price_zone(package: dict, ctx: dict) -> List[AuditI
 
 @register_rule(
     code="BASE-08-04",
-    name="Проверка наличия кода субъекта, ценовой зоны в параметрах ЛСР",
+    name="Заполнение кода субъекта РФ и ценовой зоны в локальной смете",
     stage=STAGE,
     group=GROUP,
 )
@@ -248,7 +248,7 @@ def base_08_04_lsr_region_and_price_zone(package: dict, ctx: dict) -> List[Audit
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position="Параметры ЛСР",
-                    check_name="Проверка наличия кода субъекта, ценовой зоны в параметрах ЛСР",
+                    check_name="Заполнение кода субъекта РФ и ценовой зоны в локальной смете",
                     description=(
                         f"В локальном сметном расчете ({lsr_num}) не заполнен код субъекта РФ "
                         f"(<Region>/<RegionCode>) и/или ценовая зона."
@@ -263,7 +263,7 @@ def base_08_04_lsr_region_and_price_zone(package: dict, ctx: dict) -> List[Audit
 
 @register_rule(
     code="BASE-08-05",
-    name="Проверка наличия основной расценки, при наличии корректирующей",
+    name="Контроль наличия базовой расценки при применении корректирующей строки",
     stage=STAGE,
     group=GROUP,
 )
@@ -307,7 +307,7 @@ def base_08_05_base_norm_for_adjusting(package: dict, ctx: dict) -> List[AuditIs
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка наличия основной расценки, при наличии корректирующей",
+                        check_name="Контроль наличия базовой расценки при применении корректирующей строки",
                         description=(
                             f"В позиции {pos} ({code}) ЛСР ({lsr_num}) применена корректирующая/исключающая "
                             f"расценка, но перед ней отсутствует основная базовая расценка."
@@ -322,7 +322,7 @@ def base_08_05_base_norm_for_adjusting(package: dict, ctx: dict) -> List[AuditIs
 
 @register_rule(
     code="BASE-08-06",
-    name="Проверка наличия отрасли народного хозяйства для оборудования",
+    name="Указание отраслевой принадлежности для позиций оборудования (БИМ)",
     stage=STAGE,
     group=GROUP,
 )
@@ -354,7 +354,7 @@ def base_08_06_equipment_industry_branch(package: dict, ctx: dict) -> List[Audit
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position="Заголовок ЛСР",
-                    check_name="Проверка наличия отрасли народного хозяйства для оборудования",
+                    check_name="Указание отраслевой принадлежности для позиций оборудования (БИМ)",
                     description=(
                         f"В параметрах ЛСР ({lsr_num}), составленной базисно-индексным методом (БИМ) "
                         f"и содержащей позиции оборудования, не заполнена отрасль народного хозяйства (<Estimate>/<Industry>)."
@@ -369,7 +369,7 @@ def base_08_06_equipment_industry_branch(package: dict, ctx: dict) -> List[Audit
 
 @register_rule(
     code="BASE-08-07",
-    name="Проверка наличия ссылок для уточненных ресурсов в ЛСР",
+    name="Привязка уточняющих ресурсов к неучтенному ресурсу расценки (IDResourceLink)",
     stage=STAGE,
     group=GROUP,
 )
@@ -422,7 +422,7 @@ def base_08_07_refined_resources_links(package: dict, ctx: dict) -> List[AuditIs
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Проверка наличия ссылок для уточненных ресурсов в ЛСР",
+                            check_name="Привязка уточняющих ресурсов к неучтенному ресурсу расценки (IDResourceLink)",
                             description=(
                                 f"Для уточненного ресурса «{r_code}» в позиции {pos} ({code}) ЛСР ({lsr_num}) "
                                 f"не указана ссылка на неучтенный ресурс норматива (<LinkResource>/<IDResourceLink>)."
@@ -442,7 +442,7 @@ def base_08_07_refined_resources_links(package: dict, ctx: dict) -> List[AuditIs
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Проверка наличия ссылок для уточненных ресурсов в ЛСР",
+                            check_name="Привязка уточняющих ресурсов к неучтенному ресурсу расценки (IDResourceLink)",
                             description=(
                                 f"Уточненный ресурс «{r_code}» в позиции {pos} ({code}) ЛСР ({lsr_num}) "
                                 f"ссылается на несуществующий IDResource={link_id} в составе расценки."
@@ -457,7 +457,7 @@ def base_08_07_refined_resources_links(package: dict, ctx: dict) -> List[AuditIs
 
 @register_rule(
     code="BASE-08-08",
-    name="Проверка наличия ссылок на открытую позицию норматива ЛСР",
+    name="Контроль закрытия неучтенных ресурсов открытой расценки уточняющими позициями",
     stage=STAGE,
     group=GROUP,
 )
@@ -516,7 +516,7 @@ def base_08_08_open_position_links(package: dict, ctx: dict) -> List[AuditIssue]
                                 doc_type="ЛСР",
                                 smeta_num=lsr_num,
                                 position=pos,
-                                check_name="Проверка наличия ссылок на открытую позицию норматива ЛСР",
+                                check_name="Контроль закрытия неучтенных ресурсов открытой расценки уточняющими позициями",
                                 description=(
                                     f"Не оформлена ссылка на \"открытую\" позицию норматива ({r_code}) "
                                     f"в уточненных ресурсах в позиции ({pos})."
@@ -536,7 +536,7 @@ def base_08_08_open_position_links(package: dict, ctx: dict) -> List[AuditIssue]
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Проверка наличия ссылок на открытую позицию норматива ЛСР",
+                            check_name="Контроль закрытия неучтенных ресурсов открытой расценки уточняющими позициями",
                             description=(
                                 f"Неучтенный ресурс «{r_code}» в позиции {pos} ({code}) ЛСР ({lsr_num}) "
                                 f"ссылается на несуществующую позицию № {linked_pos}."
@@ -552,7 +552,7 @@ def base_08_08_open_position_links(package: dict, ctx: dict) -> List[AuditIssue]
 
 @register_rule(
     code="BASE-08-09",
-    name="Проверка наличия текущего уровня цен КА",
+    name="Указание отчетного периода (уровня текущих цен) в КАЦ",
     stage=STAGE,
     group=GROUP,
 )
@@ -578,7 +578,7 @@ def base_08_09_ka_current_price_level(package: dict, ctx: dict) -> List[AuditIss
                     doc_type="КА",
                     smeta_num=ka_num,
                     position="Параметры КА",
-                    check_name="Проверка наличия текущего уровня цен КА",
+                    check_name="Указание отчетного периода (уровня текущих цен) в КАЦ",
                     description=(
                         f"В конъюнктурном анализе ({ka_num}) не указан текущий уровень цен "
                         f"(дата уровня цен / даты коммерческих предложений)."
@@ -593,7 +593,7 @@ def base_08_09_ka_current_price_level(package: dict, ctx: dict) -> List[AuditIss
 
 @register_rule(
     code="BASE-08-10",
-    name="Проверка наличия текущего уровня цен ЛСР",
+    name="Указание отчетного периода (уровня текущих цен) в ЛСР",
     stage=STAGE,
     group=GROUP,
 )
@@ -616,7 +616,7 @@ def base_08_10_lsr_current_price_level(package: dict, ctx: dict) -> List[AuditIs
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position="Параметры ЛСР",
-                    check_name="Проверка наличия текущего уровня цен ЛСР",
+                    check_name="Указание отчетного периода (уровня текущих цен) в ЛСР",
                     description=(
                         f"В локальном сметном расчете ({lsr_num}) не заполнен текущий уровень цен "
                         f"(<PriceLevelCur> / квартал / дата цен) и отсутствуют итоги в текущих ценах."
@@ -631,7 +631,7 @@ def base_08_10_lsr_current_price_level(package: dict, ctx: dict) -> List[AuditIs
 
 @register_rule(
     code="BASE-08-11",
-    name="Проверка наличия ФИО подписантов",
+    name="Контроль заполнения блока ответственных лиц (подписантов) документа",
     stage=STAGE,
     group=GROUP,
 )
@@ -658,7 +658,7 @@ def base_08_11_signatories_fio(package: dict, ctx: dict) -> List[AuditIssue]:
                         doc_type=doc_type,
                         smeta_num=doc_num,
                         position="Подписи",
-                        check_name="Проверка наличия ФИО подписантов",
+                        check_name="Контроль заполнения блока ответственных лиц (подписантов) документа",
                         description=(
                             f"В документе {doc_type} ({doc_num}) не заполнены ФИО подписантов "
                             f"(составил / проверил / утвердил)."
@@ -672,7 +672,7 @@ def base_08_11_signatories_fio(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="BASE-08-12",
-    name="Проверка нумерации позиций ЛСР",
+    name="Контроль сквозной последовательности нумерации позиций в ЛСР",
     stage=STAGE,
     group=GROUP,
 )
@@ -706,7 +706,7 @@ def base_08_12_lsr_items_numbering(package: dict, ctx: dict) -> List[AuditIssue]
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=f"Строка {expected_num}",
-                        check_name="Проверка нумерации позиций ЛСР",
+                        check_name="Контроль сквозной последовательности нумерации позиций в ЛСР",
                         description=f"В ЛСР ({lsr_num}) у позиции № {expected_num} не заполнен порядковый номер (<Num>).",
                         expected=str(expected_num),
                         actual="Пусто",
@@ -726,7 +726,7 @@ def base_08_12_lsr_items_numbering(package: dict, ctx: dict) -> List[AuditIssue]
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=raw_num,
-                        check_name="Проверка нумерации позиций ЛСР",
+                        check_name="Контроль сквозной последовательности нумерации позиций в ЛСР",
                         description=f"В ЛСР ({lsr_num}) обнаружен дублирующийся номер позиции «{raw_num}».",
                         expected="Уникальная сквозная нумерация позиций",
                         actual=f"Дубликат номера {raw_num}",
@@ -747,7 +747,7 @@ def base_08_12_lsr_items_numbering(package: dict, ctx: dict) -> List[AuditIssue]
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=raw_num,
-                            check_name="Проверка нумерации позиций ЛСР",
+                            check_name="Контроль сквозной последовательности нумерации позиций в ЛСР",
                             description=(
                                 f"В ЛСР ({lsr_num}) нарушена сквозная нумерация позиций: "
                                 f"ожидался номер {expected_num}, указан {num_int}."
@@ -765,7 +765,7 @@ def base_08_12_lsr_items_numbering(package: dict, ctx: dict) -> List[AuditIssue]
 
 @register_rule(
     code="BASE-08-13",
-    name="Проверка соответствия вида работ позиции и расценки позиции",
+    name="Соответствие вида работ позиции характеру единичной расценки",
     stage=STAGE,
     group=GROUP,
 )
@@ -800,7 +800,7 @@ def base_08_13_item_and_norm_work_type(package: dict, ctx: dict) -> List[AuditIs
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка соответствия вида работ позиции и расценки позиции",
+                        check_name="Соответствие вида работ позиции характеру единичной расценки",
                         description=(
                             f"В позиции {pos} ({item.get('code')}) ЛСР ({lsr_num}) вид работ позиции "
                             f"«{item.get('work_type')}» не соответствует типу сметного норматива ({matched_prefix})."
@@ -815,7 +815,7 @@ def base_08_13_item_and_norm_work_type(package: dict, ctx: dict) -> List[AuditIs
 
 @register_rule(
     code="BASE-08-14",
-    name="Проверка соответствия вида работ позиции и ресурса позиции",
+    name="Соответствие вида работ позиции типу ресурсной строки",
     stage=STAGE,
     group=GROUP,
 )
@@ -847,7 +847,7 @@ def base_08_14_item_and_resource_work_type(package: dict, ctx: dict) -> List[Aud
                         doc_type="ЛСР",
                         smeta_num=lsr_num,
                         position=pos,
-                        check_name="Проверка соответствия вида работ позиции и ресурса позиции",
+                        check_name="Соответствие вида работ позиции типу ресурсной строки",
                         description=(
                             f"В ресурсной позиции {pos} ({code}, тип {res_type}) ЛСР ({lsr_num}) "
                             f"вид работ позиции «{item.get('work_type')}» не соответствует типу ресурса."
@@ -862,7 +862,7 @@ def base_08_14_item_and_resource_work_type(package: dict, ctx: dict) -> List[Aud
 
 @register_rule(
     code="BASE-08-15",
-    name="Проверка соответствия дата акта приёма-передачи периоду действия выбранной СНБ / цен",
+    name="Актуальность даты составления сметы относительно даты акта приема-передачи",
     stage=STAGE,
     group=GROUP,
 )
@@ -893,7 +893,7 @@ def base_08_15_acceptance_act_date_period(package: dict, ctx: dict) -> List[Audi
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position="Параметры ЛСР",
-                    check_name="Проверка соответствия дата акта приёма-передачи периоду действия выбранной СНБ / цен",
+                    check_name="Актуальность даты составления сметы относительно даты акта приема-передачи",
                     description=(
                         f"Дата составления ЛСР ({smeta_dt.strftime('%d.%m.%Y')}) позже даты акта "
                         f"приёма-передачи ПД/СД ({act_dt.strftime('%d.%m.%Y')})."
@@ -908,7 +908,7 @@ def base_08_15_acceptance_act_date_period(package: dict, ctx: dict) -> List[Audi
 
 @register_rule(
     code="BASE-08-16",
-    name="Проверка соответствия кода группы уточняющего и неучтенного ресурса",
+    name="Сверка первых 4 групп кода КСР у уточняющего и неучтенного ресурсов",
     stage=STAGE,
     group=GROUP,
 )
@@ -959,7 +959,7 @@ def base_08_16_refined_and_unaccounted_group_code(package: dict, ctx: dict) -> L
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Проверка соответствия кода группы уточняющего и неучтенного ресурса",
+                            check_name="Сверка первых 4 групп кода КСР у уточняющего и неучтенного ресурсов",
                             description=(
                                 f"В позиции {pos} ({code}) ЛСР ({lsr_num}) код группы КСР неучтенного ресурса "
                                 f"«{unacc_group}» не совпадает с кодом группы КСР уточняющего ресурса "
@@ -995,7 +995,7 @@ def base_08_16_refined_and_unaccounted_group_code(package: dict, ctx: dict) -> L
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Проверка соответствия кода группы уточняющего и неучтенного ресурса",
+                            check_name="Сверка первых 4 групп кода КСР у уточняющего и неучтенного ресурсов",
                             description=(
                                 f"В позиции {pos} ({code}) ЛСР ({lsr_num}) код группы КСР неучтенного ресурса "
                                 f"«{unacc_group}» не совпадает с кодом группы КСР уточняющего ресурса "
@@ -1010,7 +1010,7 @@ def base_08_16_refined_and_unaccounted_group_code(package: dict, ctx: dict) -> L
 
 @register_rule(
     code="BASE-08-17",
-    name="Проверка соответствия параметра признак территории в проекте и в ЛСР",
+    name="Единообразие климатического признака территории (РКС / МПРКС) в пакете",
     stage=STAGE,
     group=GROUP,
 )
@@ -1045,7 +1045,7 @@ def base_08_17_territory_flag_project_vs_lsr(package: dict, ctx: dict) -> List[A
                     doc_type="ЛСР",
                     smeta_num=lsr_num,
                     position="Параметры ЛСР",
-                    check_name="Проверка соответствия параметра признак территории в проекте и в ЛСР",
+                    check_name="Единообразие климатического признака территории (РКС / МПРКС) в пакете",
                     description=(
                         f"Признак территории в ЛСР ({lsr_num}) «{lsr_territory}» не соответствует "
                         f"признаку территории в пояснительной записке / проекте «{project_territory}»."

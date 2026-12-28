@@ -2,7 +2,7 @@ import re
 from typing import Dict, List, Optional, Tuple
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Перекрестные проверки"
+STAGE = "Этап 3. Междокументный аудит сметного пакета"
 GROUP = "Проверка в ССРСС показателей величины сметной стоимости в целом и в разрезе видов затрат"
 
 
@@ -137,7 +137,7 @@ def _compare_ssrss_cost(package: dict, cost_key: str, cost_label: str, rule_code
 
 @register_rule(
     code="CC-05-01",
-    name="Проверка итоговой сметной стоимости в позиции ССРСС",
+    name="Сверка итоговой стоимости ОСР/ЛСР с графой 8 (Всего) позиции ССРСС",
     stage=STAGE,
     group=GROUP,
 )
@@ -147,7 +147,7 @@ def cc_05_01_ssrss_total(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CC-05-02",
-    name="Проверка сметной стоимости монтажных работ в позиции ССРСС",
+    name="Сверка стоимости строительных работ с графой 4 ССРСС",
     stage=STAGE,
     group=GROUP,
 )
@@ -157,7 +157,7 @@ def cc_05_02_ssrss_mounting(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CC-05-03",
-    name="Проверка сметной стоимости оборудования в позиции ССРСС",
+    name="Сверка стоимости монтажных работ с графой 5 ССРСС",
     stage=STAGE,
     group=GROUP,
 )
@@ -167,7 +167,7 @@ def cc_05_03_ssrss_equipment(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CC-05-04",
-    name="Проверка сметной стоимости прочих затрат в позиции ССРСС",
+    name="Сверка стоимости оборудования с графой 6 ССРСС",
     stage=STAGE,
     group=GROUP,
 )
@@ -177,7 +177,7 @@ def cc_05_04_ssrss_other(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CC-05-05",
-    name="Проверка сметной стоимости строительных работ в позиции ССРСС",
+    name="Сверка стоимости прочих затрат с графой 7 ССРСС",
     stage=STAGE,
     group=GROUP,
 )
@@ -186,7 +186,7 @@ def cc_05_05_ssrss_building(package: dict, ctx: dict) -> List[AuditIssue]:
 
 @register_rule(
     code="CC-05-06",
-    name="Проверка переноса затрат на пусконаладочные работы (вхолостую / под нагрузкой)",
+    name="Исключение ПНР «под нагрузкой» из стоимости строительства в ССРСС (п. 129 Методики № 421/пр)",
     stage=STAGE,
     group=GROUP,
 )
@@ -220,7 +220,7 @@ def cc_05_06_pnr_idle_and_load_transfer(package: dict, ctx: dict) -> List[AuditI
                         doc_type="ССРСС",
                         smeta_num=ssr.get("full_num", ""),
                         position=str(item.get("num", "")),
-                        check_name="Проверка переноса затрат на пусконаладочные работы (вхолостую / под нагрузкой)",
+                        check_name="Исключение ПНР «под нагрузкой» из стоимости строительства в ССРСС (п. 129 Методики № 421/пр)",
                         description=(
                             f"В позицию ({item.get('num', '')}) ССРСС перенесена полная стоимость ЛСР ({lsr.get('full_num', '')}), "
                             f"включающая ПНР под нагрузкой, которые по п. 129 Методики № 421/пр относятся на основную деятельность."

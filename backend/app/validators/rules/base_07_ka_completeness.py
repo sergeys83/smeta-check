@@ -3,8 +3,8 @@ from pathlib import Path
 from typing import List, Set
 from app.validators.engine import register_rule, AuditIssue
 
-STAGE = "Сверка с Базой"
-GROUP = "Проверка комплектности КА"
+STAGE = "Этап 1. Аудит нормативной базы и состава сметных позиций"
+GROUP = "Аудит комплектности и шифров конъюнктурного анализа (КАЦ)"
 
 PRICE_TOLERANCE = 0.02
 
@@ -49,7 +49,7 @@ def _collect_attached_names(package: dict) -> Set[str]:
 
 @register_rule(
     code="BASE-07-01",
-    name="Отсутствует файл обоснования для ресурса",
+    name="Наличие ссылок и файлов обоснований (КП/прайсов) в КАЦ",
     stage=STAGE,
     group=GROUP,
 )
@@ -84,7 +84,7 @@ def base_07_01_missing_justification_file(package: dict, ctx: dict) -> List[Audi
                             doc_type="КА",
                             smeta_num=ka_num,
                             position=pos,
-                            check_name="Отсутствует файл обоснования для ресурса",
+                            check_name="Наличие ссылок и файлов обоснований (КП/прайсов) в КАЦ",
                             description=(
                                 f"В позиции {pos} («{item_name[:70]}») КА ({ka_num}) для ценового предложения "
                                 f"№ {off_num} ({company}) не указан файл обоснования цены (<OfferLinkFile>)."
@@ -108,7 +108,7 @@ def base_07_01_missing_justification_file(package: dict, ctx: dict) -> List[Audi
                                 doc_type="КА",
                                 smeta_num=ka_num,
                                 position=pos,
-                                check_name="Отсутствует файл обоснования для ресурса",
+                                check_name="Наличие ссылок и файлов обоснований (КП/прайсов) в КАЦ",
                                 description=(
                                     f"В позиции {pos} КА ({ka_num}) для предложения № {off_num} указан файл "
                                     f"обоснования «{', '.join(missing_files)}», но он отсутствует в составе загруженного пакета."
@@ -126,7 +126,7 @@ def base_07_01_missing_justification_file(package: dict, ctx: dict) -> List[Audi
 
 @register_rule(
     code="BASE-07-02",
-    name="Проверка кода ценового предложения на количество групп цифр",
+    name="Валидация структуры шифра ценового предложения (п. 23 Методики № 421/пр)",
     stage=STAGE,
     group=GROUP,
 )
@@ -152,7 +152,7 @@ def base_07_02_offer_code_digit_groups(package: dict, ctx: dict) -> List[AuditIs
                             doc_type="КА",
                             smeta_num=ka_num,
                             position=pos,
-                            check_name="Проверка кода ценового предложения на количество групп цифр",
+                            check_name="Валидация структуры шифра ценового предложения (п. 23 Методики № 421/пр)",
                             description=(
                                 f"В позиции {pos} КА ({ka_num}) у ценового предложения № {off_num} "
                                 f"не заполнен шифр ценового предложения (<OfferCode>)."
@@ -177,7 +177,7 @@ def base_07_02_offer_code_digit_groups(package: dict, ctx: dict) -> List[AuditIs
                             doc_type="КА",
                             smeta_num=ka_num,
                             position=pos,
-                            check_name="Проверка кода ценового предложения на количество групп цифр",
+                            check_name="Валидация структуры шифра ценового предложения (п. 23 Методики № 421/пр)",
                             description=(
                                 f"В позиции {pos} КА ({ka_num}) код ценового предложения № {off_num} "
                                 f"«{off_code}» не соответствует п. 23 Методики № 421/пр "
@@ -193,7 +193,7 @@ def base_07_02_offer_code_digit_groups(package: dict, ctx: dict) -> List[AuditIs
 
 @register_rule(
     code="BASE-07-03",
-    name="Проверка количества ценовых предложений",
+    name="Контроль минимального числа коммерческих предложений (не менее 3)",
     stage=STAGE,
     group=GROUP,
 )
@@ -223,7 +223,7 @@ def base_07_03_offers_count_min_three(package: dict, ctx: dict) -> List[AuditIss
                         doc_type="КА",
                         smeta_num=ka_num,
                         position=pos,
-                        check_name="Проверка количества ценовых предложений",
+                        check_name="Контроль минимального числа коммерческих предложений (не менее 3)",
                         description=(
                             f"В позиции {pos} («{item_name[:70]}») КА ({ka_num}) представлено менее 3 "
                             f"ценовых предложений ({len(offers)}) и отсутствует письмо заказчика об отсутствии иных поставщиков."
@@ -237,7 +237,7 @@ def base_07_03_offers_count_min_three(package: dict, ctx: dict) -> List[AuditIss
 
 @register_rule(
     code="BASE-07-04",
-    name="Проверка количества ценовых предложений (уникальность поставщиков)",
+    name="Контроль уникальности поставщиков (ИНН) в позиции КАЦ",
     stage=STAGE,
     group=GROUP,
 )
@@ -277,7 +277,7 @@ def base_07_04_offers_unique_suppliers(package: dict, ctx: dict) -> List[AuditIs
                         doc_type="КА",
                         smeta_num=ka_num,
                         position=pos,
-                        check_name="Проверка количества ценовых предложений",
+                        check_name="Контроль уникальности поставщиков (ИНН) в позиции КАЦ",
                         description=(
                             f"В позиции {pos} КА ({ka_num}) обнаружены дублирующиеся ценовые предложения "
                             f"от одного и того же поставщика: {', '.join(duplicates)}."
@@ -292,7 +292,7 @@ def base_07_04_offers_unique_suppliers(package: dict, ctx: dict) -> List[AuditIs
 
 @register_rule(
     code="BASE-07-05",
-    name="Проверка количества ценовых предложений с признаком минимальной цены",
+    name="Контроль единственности признака «Победитель» в позиции КАЦ",
     stage=STAGE,
     group=GROUP,
 )
@@ -320,7 +320,7 @@ def base_07_05_winner_offers_count(package: dict, ctx: dict) -> List[AuditIssue]
                         doc_type="КА",
                         smeta_num=ka_num,
                         position=pos,
-                        check_name="Проверка количества ценовых предложений с признаком минимальной цены",
+                        check_name="Контроль единственности признака «Победитель» в позиции КАЦ",
                         description=(
                             f"В позиции {pos} («{item_name[:70]}») КА ({ka_num}) признак минимальной цены "
                             f"(<Winner>true</Winner>) установлен у {len(winners)} предложений вместо ровно 1."
@@ -335,7 +335,7 @@ def base_07_05_winner_offers_count(package: dict, ctx: dict) -> List[AuditIssue]
 
 @register_rule(
     code="BASE-07-06",
-    name="Проверка признака ресурса с минимальной ценой (ресурс-победитель)",
+    name="Сверка выбора предложения с наименьшей сметной ценой",
     stage=STAGE,
     group=GROUP,
 )
@@ -378,7 +378,7 @@ def base_07_06_winner_is_actual_minimum_price(package: dict, ctx: dict) -> List[
                         doc_type="КА",
                         smeta_num=ka_num,
                         position=pos,
-                        check_name="Проверка признака ресурса с минимальной ценой (ресурс-победитель)",
+                        check_name="Сверка выбора предложения с наименьшей сметной ценой",
                         description=(
                             f"В позиции {pos} («{item_name[:70]}») КА ({ka_num}) ресурсом-победителем выбрано "
                             f"предложение «{win_comp}» с ценой {win_price:.2f} руб., что превышает минимальную цену "

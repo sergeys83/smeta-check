@@ -1,7 +1,8 @@
 import sqlite3
 from pathlib import Path
 from typing import List
-from fastapi import APIRouter, HTTPException, Query, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form
+from app.api.deps import get_current_user, require_admin
 from app.services.fsnb_service import (
     DB_2020_PATH,
     DB_PATH,
@@ -35,7 +36,6 @@ from app.services.indices_service import (
     index_split_file,
     save_uploaded_split_form,
     clear_split_caches,
-    save_uploaded_split_form,
 )
 from app.services.price_zone_service import (
     PRICE_ZONE_DIR,
@@ -47,7 +47,9 @@ from app.services.price_zone_service import (
     validate_price_zone_xml,
 )
 
-router = APIRouter()
+# Все маршруты справочников — только для авторизованных пользователей;
+# изменяющие операции (загрузка/индексация/удаление) — дополнительно admin.
+router = APIRouter(dependencies=[Depends(get_current_user)])
 
 
 @router.get("/fsnb/status", summary="Статус загруженных баз ФСНБ-2022 и ФСНБ-2020")
@@ -90,7 +92,7 @@ def get_fsnb_status():
     }
 
 
-@router.post("/fsnb/index/{supplement}", summary="Проиндексировать выбранное дополнение ФСНБ-2022 (например, 19)")
+@router.post("/fsnb/index/{supplement}", summary="Проиндексировать выбранное дополнение ФСНБ-2022 (например, 19)", dependencies=[Depends(require_admin)])
 def run_index_supplement(supplement: str, force: bool = Query(False)):
     try:
         stats = index_supplement(supplement, force=force)
@@ -99,7 +101,7 @@ def run_index_supplement(supplement: str, force: bool = Query(False)):
         raise HTTPException(status_code=404, detail=str(exc))
 
 
-@router.post("/fsnb/index-all", summary="Проиндексировать все дополнения из папки FSNB-2022")
+@router.post("/fsnb/index-all", summary="Проиндексировать все дополнения из папки FSNB-2022", dependencies=[Depends(require_admin)])
 def run_index_all(force: bool = Query(False)):
     try:
         summary = index_all_supplements(force=force)
@@ -108,7 +110,7 @@ def run_index_all(force: bool = Query(False)):
         raise HTTPException(status_code=404, detail=str(exc))
 
 
-@router.post("/fsnb-2020/index", summary="Проиндексировать базу ФСНБ-2020 в отдельный файл fsnb2020.db")
+@router.post("/fsnb-2020/index", summary="Проиндексировать базу ФСНБ-2020 в отдельный файл fsnb2020.db", dependencies=[Depends(require_admin)])
 def run_index_fsnb2020(force: bool = Query(False)):
     try:
         init_fsnb2020_db()
@@ -176,6 +178,7 @@ def api_list_norms(
 @router.post(
     "/fsnb/2022/supplements/{supplement}/upload",
     summary="Загрузить XML-файлы базы ФСНБ-2022 в папку дополнения",
+    dependencies=[Depends(require_admin)],
 )
 async def api_upload_fsnb_xml(
     supplement: str,
@@ -200,6 +203,7 @@ async def api_upload_fsnb_xml(
 @router.post(
     "/fsnb/2022/supplements/{supplement}/index",
     summary="Переиндексировать конкретное дополнение ФСНБ-2022 (например, 20)",
+    dependencies=[Depends(require_admin)],
 )
 def api_index_supplement(supplement: str, force: bool = Query(False)):
     init_fsnb_db()
@@ -270,7 +274,7 @@ def get_indices_status():
     }
 
 
-@router.post("/split-forms/upload", summary="Загрузить и проиндексировать сплит-форму ФГИС ЦС (.xlsx, .csv)")
+@router.post("/split-forms/upload", summary="Загрузить и проиндексировать сплит-форму ФГИС ЦС (.xlsx, .csv)", dependencies=[Depends(require_admin)])
 async def upload_split_forms(file: UploadFile = File(...)):
     init_indices_db()
     fname = file.filename or ""
@@ -287,7 +291,7 @@ async def upload_split_forms(file: UploadFile = File(...)):
 
 
 
-@router.delete("/split-forms/{source_id}", summary="Удалить загруженную сплит-форму из базы и папки")
+@router.delete("/split-forms/{source_id}", summary="Удалить загруженную сплит-форму из базы и папки", dependencies=[Depends(require_admin)])
 def delete_split_form(source_id: int):
     init_indices_db()
     with sqlite3.connect(DB_INDICES_PATH) as conn:
@@ -307,7 +311,7 @@ def delete_split_form(source_id: int):
 
 
 
-@router.post("/indices/index", summary="Проиндексировать файлы индексов Минстроя из папки indices")
+@router.post("/indices/index", summary="Проиндексировать файлы индексов Минстроя из папки indices", dependencies=[Depends(require_admin)])
 def run_index_bim(force: bool = Query(False)):
     try:
         stats = index_all_indices_dir(force=force)
@@ -316,7 +320,7 @@ def run_index_bim(force: bool = Query(False)):
         raise HTTPException(status_code=404, detail=str(exc))
 
 
-@router.post("/split-forms/index", summary="Проиндексировать сплит-формы ФГИС ЦС из папки split-forms")
+@router.post("/split-forms/index", summary="Проиндексировать сплит-формы ФГИС ЦС из папки split-forms", dependencies=[Depends(require_admin)])
 def run_index_split_forms(force: bool = Query(False)):
     try:
         stats = index_all_split_forms(force=force)
@@ -325,7 +329,7 @@ def run_index_split_forms(force: bool = Query(False)):
         raise HTTPException(status_code=404, detail=str(exc))
 
 
-@router.post("/indices/index-all", summary="Проиндексировать все папки indices и split-forms в indices.db")
+@router.post("/indices/index-all", summary="Проиндексировать все папки indices и split-forms в indices.db", dependencies=[Depends(require_admin)])
 def run_index_all_indices(force: bool = Query(False)):
     try:
         summary = index_all_dictionaries_indices(force=force)
@@ -374,7 +378,7 @@ def get_price_zones_status():
     }
 
 
-@router.post("/price-zones/sync", summary="Синхронизировать справочник ценовых зон в indices.db")
+@router.post("/price-zones/sync", summary="Синхронизировать справочник ценовых зон в indices.db", dependencies=[Depends(require_admin)])
 def run_sync_price_zones():
     is_valid, message = validate_price_zone_xml()
     if not is_valid:

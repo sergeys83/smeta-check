@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from loguru import logger
@@ -22,6 +22,14 @@ from loguru import logger
 from app.core.config import settings
 from app.parsers.package_parser import parse_uploaded_package
 from app.validators.engine import AuditIssue, run_package_audit, export_issues_to_excel
+
+from app.api.deps import (
+    get_current_user,
+    user_context,
+    enforce_project_quota,
+    enforce_file_size,
+    enforce_and_log_check,
+)
 
 from fastapi import BackgroundTasks
 
@@ -71,6 +79,16 @@ def init_projects_db() -> None:
             for col in _PROJECT_COLUMNS:
                 if col not in existing:
                     con.execute(f"ALTER TABLE projects ADD COLUMN {col} TEXT")
+            if "owner_id" not in existing:
+                con.execute("ALTER TABLE projects ADD COLUMN owner_id INTEGER")
+            
+            from app.core import users_db
+            adm = users_db.first_admin()
+            if adm is not None:
+                con.execute(
+                    "UPDATE projects SET owner_id=? WHERE owner_id IS NULL",
+                    (int(adm["id"]),),
+                )
 
             con.execute(
                 "CREATE TABLE IF NOT EXISTS project_files ("
@@ -176,9 +194,17 @@ def _fsnb_scan_xml(xml_bytes: bytes) -> "dict | None":
     from lxml import etree as _etree
 
     try:
-        root = _etree.fromstring(xml_bytes)
+        safe_parser = _etree.XMLParser(
+            resolve_entities=False,
+            no_network=True,
+            dtd_validation=False,
+            load_dtd=False,
+            huge_tree=False,
+        )
+        root = _etree.fromstring(xml_bytes, parser=safe_parser)
     except Exception:
         root = None
+
 
     info = {"name": "", "reg_num": "", "reg_date": "", "addon": "", "schema": ""}
 
@@ -283,6 +309,17 @@ def _get_project_or_404(con: sqlite3.Connection, project_id: int) -> sqlite3.Row
     return row
 
 
+def _require_project_access(con: sqlite3.Connection, project_id: int, user) -> sqlite3.Row:
+    """Проект существует и доступен пользователю (владелец или админ); иначе 404."""
+    row = con.execute("SELECT * FROM projects WHERE id=?", (project_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Проект {project_id} не найден")
+    if user["role"] != "admin" and row["owner_id"] != user["id"]:
+        raise HTTPException(status_code=404, detail=f"Проект {project_id} не найден")
+    return row
+
+
+
 def _get_run_or_404(con: sqlite3.Connection, project_id: int, run_id: int) -> sqlite3.Row:
     row = con.execute(
         "SELECT * FROM audit_runs WHERE id=? AND project_id=?", (run_id, project_id)
@@ -320,13 +357,20 @@ def _project_row(r: sqlite3.Row) -> dict:
 
 
 @router.get("", summary="Список проектов")
-async def list_projects():
+async def list_projects(user=Depends(get_current_user)):
     con = _conn()
     try:
-        rows = con.execute(
-            "SELECT p.*, (SELECT COUNT(*) FROM project_files f WHERE f.project_id = p.id)"
-            " AS files_count FROM projects p ORDER BY p.id ASC"
-        ).fetchall()
+        if user["role"] == "admin":
+            rows = con.execute(
+                "SELECT p.*, (SELECT COUNT(*) FROM project_files f WHERE f.project_id = p.id)"
+                " AS files_count FROM projects p ORDER BY p.id ASC"
+            ).fetchall()
+        else:
+            rows = con.execute(
+                "SELECT p.*, (SELECT COUNT(*) FROM project_files f WHERE f.project_id = p.id)"
+                " AS files_count FROM projects p WHERE p.owner_id=? ORDER BY p.id ASC",
+                (user["id"],),
+            ).fetchall()
         return {
             "projects": [{**_project_row(r), "files_count": r["files_count"]} for r in rows]
         }
@@ -335,20 +379,22 @@ async def list_projects():
 
 
 @router.post("", status_code=201, summary="Создать проект")
-async def create_project(body: ProjectCreate):
+async def create_project(body: ProjectCreate, user=Depends(get_current_user)):
     name = (body.name or "").strip()
     con = _conn()
     try:
+        enforce_project_quota(con, user_context(user))
         with _WRITE_LOCK:
             cur = con.execute(
-                "INSERT INTO projects(name, code, obj_date, price_zone, address, created_at)"
-                " VALUES(?, ?, ?, ?, ?, ?)",
+                "INSERT INTO projects(name, code, obj_date, price_zone, address, owner_id, created_at)"
+                " VALUES(?, ?, ?, ?, ?, ?, ?)",
                 (
                     name,
                     (body.code or "").strip() or None,
                     (body.obj_date or "").strip() or None,
                     (body.price_zone or "").strip() or None,
                     (body.address or "").strip() or None,
+                    user["id"],
                     datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 ),
             )
@@ -365,10 +411,10 @@ async def create_project(body: ProjectCreate):
 
 
 @router.get("/{project_id}", summary="Проект с перечнем файлов")
-async def get_project(project_id: int):
+async def get_project(project_id: int, user=Depends(get_current_user)):
     con = _conn()
     try:
-        p = _get_project_or_404(con, project_id)
+        p = _require_project_access(con, project_id, user)
         files = con.execute(
             "SELECT id, filename, size, uploaded_at FROM project_files"
             " WHERE project_id=? ORDER BY filename",
@@ -391,10 +437,10 @@ async def get_project(project_id: int):
 
 
 @router.delete("/{project_id}", summary="Удалить проект вместе с файлами")
-async def delete_project(project_id: int):
+async def delete_project(project_id: int, user=Depends(get_current_user)):
     con = _conn()
     try:
-        _get_project_or_404(con, project_id)
+        _require_project_access(con, project_id, user)
         with _WRITE_LOCK:
             con.execute("DELETE FROM project_files WHERE project_id=?", (project_id,))
             con.execute("DELETE FROM projects WHERE id=?", (project_id,))
@@ -411,10 +457,12 @@ async def delete_project(project_id: int):
 async def upload_project_files(
     project_id: int,
     files: List[UploadFile] = File(...),
+    user=Depends(get_current_user),
 ):
     con = _conn()
     try:
-        _get_project_or_404(con, project_id)
+        upload_ctx = user_context(user)
+        _require_project_access(con, project_id, user)
         target_dir = _project_dir(project_id)
         saved = 0
         skipped: List[str] = []
@@ -431,6 +479,7 @@ async def upload_project_files(
                 skipped.append(fname)
                 continue
             data = await f.read()
+            enforce_file_size(upload_ctx, len(data), fname)
             (target_dir / fname).write_bytes(data)
             # Определяем редакцию ФСНБ из реквизитов СНБ загруженных смет
             try:
@@ -476,10 +525,10 @@ async def upload_project_files(
 
 
 @router.delete("/{project_id}/files/{file_id}", summary="Удалить файл из проекта")
-async def delete_project_file(project_id: int, file_id: int):
+async def delete_project_file(project_id: int, file_id: int, user=Depends(get_current_user)):
     con = _conn()
     try:
-        _get_project_or_404(con, project_id)
+        _require_project_access(con, project_id, user)
         row = con.execute(
             "SELECT id, filename FROM project_files WHERE id=? AND project_id=?",
             (file_id, project_id),
@@ -746,7 +795,12 @@ def _ensure_project_has_files_sync(project_id: int) -> None:
     "/{project_id}/documents",
     summary="Разбор сохранённых файлов проекта: экранные формы документов (без проверок)",
 )
-async def project_documents(project_id: int):
+async def project_documents(project_id: int, user=Depends(get_current_user)):
+    con = _conn()
+    try:
+        _require_project_access(con, project_id, user)
+    finally:
+        con.close()
     return await asyncio.to_thread(_run_documents_sync, project_id)
 
 @router.post("/{project_id}/audit", summary="Запустить проверку (фоново), возвращает run_id")
@@ -755,7 +809,14 @@ async def audit_project(
     background: BackgroundTasks,
     rules: Optional[List[str]] = Query(None, description="Коды правил (если пусто — все)"),
     is_reexamination: bool = Query(False, description="Повторная экспертиза"),
+    user=Depends(get_current_user),
 ):
+    con = _conn()
+    try:
+        _require_project_access(con, project_id, user)
+    finally:
+        con.close()
+    enforce_and_log_check(project_id, user_context(user))
     await asyncio.to_thread(_ensure_project_has_files_sync, project_id)    # 400/404 до создания рана
     run_id = _create_audit_run_sync(project_id)
     background.add_task(_run_audit_background, project_id, run_id, rules, is_reexamination)
@@ -770,7 +831,14 @@ async def audit_project_sync(
     project_id: int,
     rules: Optional[List[str]] = Query(None),
     is_reexamination: bool = Query(False),
+    user=Depends(get_current_user),
 ):
+    con = _conn()
+    try:
+        _require_project_access(con, project_id, user)
+    finally:
+        con.close()
+    enforce_and_log_check(project_id, user_context(user))
     async with _AUDIT_SEMAPHORE:
         return await asyncio.to_thread(_run_audit_sync_legacy, project_id, rules, is_reexamination)
 
@@ -779,7 +847,14 @@ async def audit_project_excel(
     project_id: int,
     rules: Optional[List[str]] = Query(None),
     is_reexamination: bool = Query(False),
+    user=Depends(get_current_user),
 ):
+    con = _conn()
+    try:
+        _require_project_access(con, project_id, user)
+    finally:
+        con.close()
+    enforce_and_log_check(project_id, user_context(user))
     async with _AUDIT_SEMAPHORE:
         excel_stream = await asyncio.to_thread(
             _run_audit_excel_sync, project_id, rules, is_reexamination
@@ -792,10 +867,10 @@ async def audit_project_excel(
 
 
 @router.get("/{project_id}/audit-runs", summary="История проверок проекта")
-async def list_audit_runs(project_id: int):
+async def list_audit_runs(project_id: int, user=Depends(get_current_user)):
     con = _conn()
     try:
-        _get_project_or_404(con, project_id)
+        _require_project_access(con, project_id, user)
         rows = con.execute(
             "SELECT id, started_at, finished_at, status, total, errors, remarks, notices,"
             " files_count, protocol_path FROM audit_runs WHERE project_id=?"
@@ -868,7 +943,13 @@ async def audit_run_findings(
     severity: Optional[str] = Query(None, description="Ошибка | Замечание | Уведомление"),
     rule_code: Optional[str] = Query(None, description="Код правила"),
     filename: Optional[str] = Query(None, description="Имя файла документа"),
+    user=Depends(get_current_user),
 ):
+    con = _conn()
+    try:
+        _require_project_access(con, project_id, user)
+    finally:
+        con.close()
     return await asyncio.to_thread(
         _findings_page_sync, project_id, run_id, offset, limit, severity, rule_code, filename
     )
@@ -971,9 +1052,10 @@ def _run_audit_sync_legacy(project_id: int, rules: Optional[List[str]],
     "/{project_id}/audit-runs/{run_id}",
     summary="Получить сохранённый результат проверки (превью + агрегаты) без повторного запуска",
 )
-async def get_audit_run_result(project_id: int, run_id: int):
+async def get_audit_run_result(project_id: int, run_id: int, user=Depends(get_current_user)):
     con = _conn()
     try:
+        _require_project_access(con, project_id, user)
         run = _get_run_or_404(con, project_id, run_id)
     finally:
         con.close()
@@ -1028,7 +1110,12 @@ def _run_excel_from_protocol_sync(project_id: int, run_id: int):
     "/{project_id}/audit-runs/{run_id}/protocol-excel",
     summary="Полный Protocol_Audit.xlsx из сохранённого протокола (без повторной проверки)",
 )
-async def audit_run_protocol_excel(project_id: int, run_id: int):
+async def audit_run_protocol_excel(project_id: int, run_id: int, user=Depends(get_current_user)):
+    con = _conn()
+    try:
+        _require_project_access(con, project_id, user)
+    finally:
+        con.close()
     excel_stream = await asyncio.to_thread(_run_excel_from_protocol_sync, project_id, run_id)
     return StreamingResponse(
         excel_stream,

@@ -39,6 +39,20 @@ class Settings(BaseSettings):
     DATABASE_URL: str = f"sqlite+aiosqlite:///{(BACKEND_DIR / 'smeta.db').as_posix()}"
     PROJECTS_DB_PATH: Path = BACKEND_DIR / "projects.db"
 
+    # --- Авторизация ---
+    # Секрет подписи JWT; если пусто — генерируется при первом старте и
+    # хранится в users.db (meta). Для продакшена задайте свой в .env
+    AUTH_SECRET: str = ""
+    # Bootstrap-администратор (создаётся, если в users.db нет ни одного юзера)
+    ADMIN_EMAIL: str = "admin@smeta.local"
+    ADMIN_PASSWORD: str = "admin123"
+    # Срок сессии (часы) и флаг Secure для cookie (включать при HTTPS)
+    SESSION_EXPIRE_HOURS: int = 168
+    COOKIE_SECURE: bool = False
+    # Гостевой режим: сколько часов хранятся проекты гостя
+    # (учётная запись гостя и её проекты удаляются очисткой)
+    GUEST_TTL_HOURS: int = 12
+
 
 settings = Settings()
 

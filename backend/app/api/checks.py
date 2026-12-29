@@ -1,6 +1,12 @@
 import asyncio
 from typing import List, Optional
-from fastapi import APIRouter, UploadFile, File, Query
+from fastapi import APIRouter, Depends, UploadFile, File, Query
+from app.api.deps import (
+    get_current_user,
+    user_context,
+    enforce_file_size,
+    enforce_and_log_check,
+)
 from fastapi.responses import StreamingResponse
 from app.parsers.package_parser import parse_uploaded_package
 from app.validators.engine import run_package_audit, export_issues_to_excel, get_available_rules
@@ -71,7 +77,7 @@ def _audit_json_sync(
 
 
 @router.get("/rules", summary="1. Список всех доступных проверок (для выбора на фронтенде)")
-async def list_audit_rules():
+async def list_audit_rules(user=Depends(get_current_user)):
     return {"rules": get_available_rules()}
 
 @router.post(
@@ -83,8 +89,15 @@ async def audit_files_to_excel(
     files: List[UploadFile] = File(...),
     rules: Optional[List[str]] = Query(None, description="Коды выбранных правил (если пусто — запускаются все)"),
     is_reexamination: bool = Query(False, description="Повторная проверка / корректировка (без обязательной привязки к ВОР)"),
+    user=Depends(get_current_user),
 ):
-    raw_files = [(f.filename or "unnamed.xml", await f.read()) for f in files]
+    ctx = user_context(user)
+    raw_files: list[tuple[str, bytes]] = []
+    for f in files:
+        data = await f.read()
+        enforce_file_size(ctx, len(data), f.filename or "")
+        raw_files.append((f.filename or "unnamed.xml", data))
+    enforce_and_log_check(None, ctx)
     async with _AUDIT_SEMAPHORE:
         excel_stream = await asyncio.to_thread(
             _audit_excel_sync, raw_files, rules, is_reexamination
@@ -105,8 +118,15 @@ async def audit_files_for_frontend(
     files: List[UploadFile] = File(...),
     rules: Optional[List[str]] = Query(None, description="Коды выбранных правил (если пусто — запускаются все)"),
     is_reexamination: bool = Query(False, description="Повторная проверка / корректировка"),
+    user=Depends(get_current_user),
 ):
-    raw_files = [(f.filename or "unnamed.xml", await f.read()) for f in files]
+    ctx = user_context(user)
+    raw_files: list[tuple[str, bytes]] = []
+    for f in files:
+        data = await f.read()
+        enforce_file_size(ctx, len(data), f.filename or "")
+        raw_files.append((f.filename or "unnamed.xml", data))
+    enforce_and_log_check(None, ctx)
     async with _AUDIT_SEMAPHORE:
         return await asyncio.to_thread(
             _audit_json_sync, raw_files, rules, is_reexamination

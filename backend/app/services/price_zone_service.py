@@ -11,6 +11,14 @@ PRICE_ZONE_DIR = DICT_ROOT / "Price zone"
 PRICE_ZONE_XSD_DIR = DICT_ROOT / "xsd" / "Price zone"
 DB_INDICES_PATH = DICT_ROOT / "indices.db"
 
+_SAFE_XML_PARSER = etree.XMLParser(
+    resolve_entities=False,
+    no_network=True,
+    dtd_validation=False,
+    load_dtd=False,
+    huge_tree=False,
+)
+
 
 def _norm_text(val: str) -> str:
     s = str(val or "").strip().lower()
@@ -48,9 +56,10 @@ def validate_price_zone_xml(xml_path: Optional[Path] = None, xsd_path: Optional[
         return False, f"XSD-схема ценовых зон не найдена в {PRICE_ZONE_XSD_DIR}"
 
     try:
-        schema_doc = etree.parse(str(sp))
+        schema_doc = etree.parse(str(sp), parser=_SAFE_XML_PARSER)
         schema = etree.XMLSchema(schema_doc)
-        xml_doc = etree.parse(str(xp))
+        xml_doc = etree.parse(str(xp), parser=_SAFE_XML_PARSER)
+
         is_valid = schema.validate(xml_doc)
         if is_valid:
             return True, "OK"
@@ -63,7 +72,7 @@ def validate_price_zone_xml(xml_path: Optional[Path] = None, xsd_path: Optional[
 @lru_cache(maxsize=2)
 def _load_price_zones_cached(xml_mtime: float, xml_path_str: str) -> dict[str, Any]:
     """Парсит и кэширует справочник ценовых зон в памяти по mtime файла."""
-    doc = etree.parse(xml_path_str)
+    doc = etree.parse(xml_path_str, parser=_SAFE_XML_PARSER)
     root = doc.getroot()
 
     meta = {

@@ -235,7 +235,10 @@ def _sum_section_items(
                 acc["total_cur"] += tr_c
                 wb[bucket]["trans_cur"] += tr_c
 
-            if is_tr:
+            is_standalone_tr = is_tr and (
+                is_rim or str(item.get("work_type") or "").strip().lower() == "перевозка"
+            )
+            if is_standalone_tr:
                 acc["standalone_trans_base"] += total_b
                 acc["standalone_trans_cur"] += total_c
                 acc["trans_base"] += total_b
@@ -243,7 +246,16 @@ def _sum_section_items(
                 acc["direct_base"] += total_b
                 acc["direct_cur"] += total_c
                 wb[bucket]["trans_cur"] += total_c
+            elif is_tr and not is_rim:
+                # Доставка материалов в составе строительных работ (например, автобетоносмеситель)
+                acc["mat_base"] += total_b
+                acc["mat_cur"] += total_c
+                acc["direct_base"] += total_b
+                acc["direct_cur"] += total_c
+                emb_tr_c += total_c
             elif is_eq:
+                ...
+
                 acc["equip_base"] += total_b
                 acc["equip_cur"] += total_c
                 wb[bucket]["equip_base"] += total_b
@@ -281,7 +293,11 @@ def _sum_section_items(
         equip_idx = _flt(sec_totals.get("equip_index"))
 
         if not has_em_c and acc["mach_base"] > 0 and mach_idx > 0:
-            acc["mach_cur"] = round(acc["mach_base"] * mach_idx, 2)
+            acc["mach_cur"] = round(acc["mach_base"] * mach_idx + acc["otm_surcharge_cur"], 2)
+        else:
+            acc["mach_cur"] = round(acc["mach_cur"] + acc["otm_surcharge_cur"], 2)
+        acc["mach_base"] = round(acc["mach_base"] + acc["otm_surcharge_base"], 2)
+
         if pure_mat_b > 0 and mat_idx > 0:
             acc["mat_cur"] = round(pure_mat_b * mat_idx + emb_tr_c, 2)
         if acc["equip_base"] > 0 and equip_idx > 0:
@@ -300,11 +316,14 @@ def _sum_section_items(
         for b_name in ("building", "mounting", "other"):
             d = wb[b_name]
             m_part = round(d["mach_base"] * mach_idx, 2) if (not has_em_c and mach_idx > 0) else 0.0
+            surch_part = acc["otm_surcharge_cur"] if b_name == "building" else 0.0
             mat_part = round(d["mat_base"] * mat_idx, 2) if (d["mat_base"] > 0 and mat_idx > 0) else 0.0
+            emb_part = emb_tr_c if b_name == "building" else 0.0
             acc[f"{b_name}_cur"] = round(
-                d["ot_cur"] + m_part + mat_part + d["nr_cur"] + d["sp_cur"] + d["other_cur"] + d["trans_cur"],
+                d["ot_cur"] + m_part + surch_part + mat_part + emb_part + d["nr_cur"] + d["sp_cur"] + d["other_cur"] + d["trans_cur"],
                 2,
             )
+
 
         if acc["equip_cur"] > 0:
             acc["equipment_cur"] = acc["equip_cur"]
@@ -366,7 +385,7 @@ def _check_sec(
                         "standalone_trans_base" if rule_code == "CALC-03-23" else "standalone_trans_cur",
                         0.0,
                     )
-                    if missing_tr > 0:
+                    if actual_val == 0.0 and missing_tr > 0:
                         issues.append(
                             AuditIssue(
                                 rule_code=rule_code,
@@ -386,7 +405,8 @@ def _check_sec(
                                 severity="Замечание",
                             )
                         )
-                    continue
+                        continue
+                    expected_val = missing_tr
             if (
                 rule_code == "CALC-03-20"
                 and method != "РИМ"

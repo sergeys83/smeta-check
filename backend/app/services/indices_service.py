@@ -16,6 +16,14 @@ _INDICES_LOCK = threading.Lock()
 logger = logging.getLogger(__name__)
 
 SPLIT_EXTS = (".xlsx", ".csv")
+_MAX_XLSX_UNCOMPRESSED_BYTES = 250 * 1024 * 1024  # 250 МБ лимит на распакованный xlsx
+_SAFE_XML_PARSER = etree.XMLParser(
+    resolve_entities=False,
+    no_network=True,
+    dtd_validation=False,
+    load_dtd=False,
+    huge_tree=False,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DICT_ROOT = PROJECT_ROOT / "infra" / "dictionaries"
@@ -171,12 +179,18 @@ def _resolve_subject_code_by_name(subject_name: str, filename_stem: str = "") ->
 
 
 def _read_xlsx_rows(xlsx_path: Path) -> list[list[str]]:
-    """Читает все строки первого листа .xlsx через встроенный zipfile + lxml без сторонних библиотек."""
+    """Читает все строки первого листа .xlsx с защитой от Zip-бомб и XXE."""
     rows_out: list[list[str]] = []
     with zipfile.ZipFile(xlsx_path, "r") as zf:
+        total_uncompressed = sum(info.file_size for info in zf.infolist())
+        if total_uncompressed > _MAX_XLSX_UNCOMPRESSED_BYTES:
+            raise ValueError(
+                f"Архив .xlsx превышает допустимый размер после распаковки ({total_uncompressed // (1024 * 1024)} МБ)"
+            )
+
         shared: list[str] = []
         if "xl/sharedStrings.xml" in zf.namelist():
-            ss_root = etree.fromstring(zf.read("xl/sharedStrings.xml"))
+            ss_root = etree.fromstring(zf.read("xl/sharedStrings.xml"), parser=_SAFE_XML_PARSER)
             for si in ss_root.xpath("./*[local-name()='si']"):
                 parts = [t.text or "" for t in si.xpath(".//*[local-name()='t']")]
                 shared.append("".join(parts))
@@ -185,7 +199,8 @@ def _read_xlsx_rows(xlsx_path: Path) -> list[list[str]]:
         if not sheet_names:
             return rows_out
 
-        ws_root = etree.fromstring(zf.read(sheet_names[0]))
+        ws_root = etree.fromstring(zf.read(sheet_names[0]), parser=_SAFE_XML_PARSER)
+
         for row_el in ws_root.xpath(".//*[local-name()='sheetData']/*[local-name()='row']"):
             row_cells: dict[int, str] = {}
             max_col = -1
@@ -449,7 +464,7 @@ def index_bim_file(file_path: Path, force: bool = False) -> int:
                         _flt(row.get("trans")),
                     ))
         else:
-            root = etree.parse(str(file_path)).getroot()
+            root = etree.parse(str(file_path), parser=_SAFE_XML_PARSER).getroot()
             def_reg, def_per = _detect_reg_and_period(root, file_path.stem)
             cur = conn.execute(
                 "INSERT INTO index_sources (source_type, folder, region_code, period, filename) VALUES (?, ?, ?, ?, ?)",

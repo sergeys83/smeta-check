@@ -294,7 +294,15 @@ def _parse_fsbc_xml(
     act_num = ""
     act_date = ""
 
-    context = etree.iterparse(str(xml_file), events=("start", "end"))
+    context = etree.iterparse(
+        str(xml_file),
+        events=("start", "end"),
+        resolve_entities=False,
+        no_network=True,
+        load_dtd=False,
+        huge_tree=False,
+    )
+
     for event, elem in context:
         tag = etree.QName(elem).localname
 
@@ -391,7 +399,15 @@ def _parse_gesn_xml(
     current_begin_name = ""
     section_stack: list[tuple[str, str, str]] = list()
 
-    context = etree.iterparse(str(xml_file), events=("start", "end"))
+    context = etree.iterparse(
+        str(xml_file),
+        events=("start", "end"),
+        resolve_entities=False,
+        no_network=True,
+        load_dtd=False,
+        huge_tree=False,
+    )
+
     for event, elem in context:
         tag = etree.QName(elem).localname
 
@@ -786,7 +802,15 @@ def _parse_fer_or_gesn_2020_xml(xml_path: Path, fname: str, conn: sqlite3.Connec
     total_norms = 0
     section_stack: list[tuple[str, str, str]] = list()
 
-    for event, elem in etree.iterparse(str(xml_path), events=("start", "end")):
+    for event, elem in etree.iterparse(
+        str(xml_path),
+        events=("start", "end"),
+        resolve_entities=False,
+        no_network=True,
+        load_dtd=False,
+        huge_tree=False,
+    ):
+
         tag = etree.QName(elem).localname
 
         if event == "start":
@@ -951,7 +975,14 @@ def _parse_fssc_2020_xml(xml_path: Path, fname: str, conn: sqlite3.Connection) -
     batch: list[tuple[Any, ...]] = list()
     total = 0
 
-    for event, elem in etree.iterparse(str(xml_path), events=("end",)):
+    for event, elem in etree.iterparse(
+        str(xml_path),
+        events=("start", "end"),
+        resolve_entities=False,
+        no_network=True,
+        load_dtd=False,
+        huge_tree=False,
+    ):
         tag = etree.QName(elem).localname
 
         if tag == "ApprovingActNumber":

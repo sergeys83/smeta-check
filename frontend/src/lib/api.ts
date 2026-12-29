@@ -659,11 +659,120 @@ export interface UploadResult {
   files: ProjectFile[];
 }
 
+// ---- Авторизация и админ-панель ----
+
+export interface TariffInfo {
+  id: number | null;
+  name: string | null;
+  max_projects: number | null;
+  max_checks_per_day: number | null;
+  max_checks_per_month: number | null;
+  max_file_mb: number | null;
+  expires_at: string | null;
+  expired: boolean;
+}
+
+export interface AuthUser {
+  id: number;
+  email: string;
+  name: string;
+  role: "admin" | "user" | "guest";
+  is_active: boolean;
+  created_at: string;
+  last_login_at: string | null;
+  tariff: TariffInfo | null;
+  usage: { day: number; month: number };
+  /** Гостевой режим: срок хранения проектов гостя (часов). */
+  guest_ttl_hours?: number;
+}
+
+export interface AdminUserRow {
+  id: number;
+  email: string;
+  name: string;
+  role: "admin" | "user" | "guest";
+  is_active: boolean;
+  tariff: { id: number; name: string; max_projects: number | null } | null;
+  tariff_expires_at: string | null;
+  created_at: string;
+  last_login_at: string | null;
+  projects_count: number;
+  checks: { day: number; month: number };
+}
+
+export interface AdminTariff {
+  id: number;
+  name: string;
+  description: string | null;
+  max_projects: number | null;
+  max_checks_per_day: number | null;
+  max_checks_per_month: number | null;
+  max_file_mb: number | null;
+  price: number;
+  currency: string;
+  duration_days: number | null;
+  is_active: number | boolean;
+  created_at: string;
+  users_count?: number;
+}
+
+export interface AdminProjectRow {
+  id: number;
+  name: string;
+  code: string | null;
+  obj_date?: string | null;
+  price_zone?: string | null;
+  address?: string | null;
+  created_at: string;
+  fsnb_label?: string | null;
+  files_count: number;
+  runs_count: number;
+  owner_email: string | null;
+}
+
+export interface AdminStats {
+  users: { total: number; active: number };
+  guests: { active: number; projects: number; ttl_hours: number };
+  projects: { total: number; files: number; storage_mb: number };
+  checks: { total: number; today: number; month: number };
+}
+
+export interface AdminUserCreate {
+  email: string;
+  password: string;
+  name?: string;
+  role?: "admin" | "user";
+  tariff_id?: number | null;
+  tariff_days?: number | null;
+}
+
+export interface AdminUserPatch {
+  name?: string;
+  password?: string;
+  role?: "admin" | "user";
+  is_active?: boolean;
+  tariff_id?: number | null;
+  tariff_days?: number | null;
+}
+
+export interface AdminTariffPayload {
+  name?: string;
+  description?: string;
+  max_projects?: number | null;
+  max_checks_per_day?: number | null;
+  max_checks_per_month?: number | null;
+  max_file_mb?: number | null;
+  price?: number;
+  currency?: string;
+  duration_days?: number | null;
+  is_active?: boolean;
+}
+
 // ---- Методы ----
 
 async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
   const fullUrl = url.startsWith("http") ? url : `${API_BASE}${url}`;
-  const r = await fetch(fullUrl, init);
+  const r = await fetch(fullUrl, { credentials: "include", ...init });
   if (!r.ok) {
     const err = await r.json().catch(() => ({ detail: r.statusText }));
     throw new Error(err.detail || `Ошибка запроса: ${r.status}`);
@@ -673,6 +782,78 @@ async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 
 export const api = {
+
+  // ---- Авторизация ----
+  /** POST /api/auth/login — вход, ставит httpOnly-cookie. */
+  login: (email: string, password: string) =>
+    getJson<AuthUser>("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    }),
+
+  /** POST /api/auth/logout — выход, очистка cookie. */
+  logout: () => getJson<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+
+  /** GET /api/auth/me — текущий пользователь: профиль, тариф, счётчики. */
+  me: () => getJson<AuthUser>("/api/auth/me"),
+
+  /** POST /api/auth/guest — гостевая сессия: временная учётная запись без пароля. */
+  guest: () => getJson<AuthUser>("/api/auth/guest", { method: "POST" }),
+
+  // ---- Админ-панель ----
+  adminListUsers: (includeGuests: boolean = false) =>
+    getJson<{ users: AdminUserRow[] }>(
+      `/api/admin/users?include_guests=${includeGuests ? 1 : 0}`
+    ),
+
+  adminCreateUser: (body: AdminUserCreate) =>
+    getJson<AdminUserRow>("/api/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+
+  adminPatchUser: (id: number, body: AdminUserPatch) =>
+    getJson<AdminUserRow>(`/api/admin/users/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+
+  adminDeleteUser: (id: number, deleteProjects: boolean) =>
+    getJson<{ ok: boolean; deleted_projects: number }>(
+      `/api/admin/users/${id}?delete_projects=${deleteProjects}`,
+      { method: "DELETE" }
+    ),
+
+  adminListTariffs: () => getJson<{ tariffs: AdminTariff[] }>("/api/admin/tariffs"),
+
+  adminCreateTariff: (body: AdminTariffPayload) =>
+    getJson<AdminTariff>("/api/admin/tariffs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+
+  adminPatchTariff: (id: number, body: AdminTariffPayload) =>
+    getJson<AdminTariff>(`/api/admin/tariffs/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+
+  adminDeleteTariff: (id: number) =>
+    getJson<{ ok: boolean }>(`/api/admin/tariffs/${id}`, { method: "DELETE" }),
+
+  adminListProjects: () =>
+    getJson<{ projects: AdminProjectRow[] }>("/api/admin/projects"),
+
+  adminDeleteProject: (id: number) =>
+    getJson<{ ok: boolean }>(`/api/admin/projects/${id}`, { method: "DELETE" }),
+
+  adminStats: () => getJson<AdminStats>("/api/admin/stats"),
+
   /** GET /api/checks/rules — список доступных правил. */
   listRules: () => getJson<{ rules: AuditRule[] }>("/api/checks/rules"),
 

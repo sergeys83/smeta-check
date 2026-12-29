@@ -5,7 +5,7 @@
  */
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,10 +17,13 @@ import {
   FolderPlus,
   Library,
   Loader2,
+  LogOut,
+  ShieldCheck,
   Trash2,
   UploadCloud,
 } from "lucide-react";
 import { api, type Project, type ProjectCreate } from "@/lib/api";
+import { useAuth } from "@/components/AuthProvider";
 
 const EMPTY_FORM: ProjectCreate = {
   name: "",
@@ -33,6 +36,13 @@ const EMPTY_FORM: ProjectCreate = {
 export default function Home() {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { user, loading, logout, refresh } = useAuth();
+
+  // Гостевой режим: без сессии запросим гостевую учётную запись.
+  // Если и это не удалось (бэкенд недоступен) — покажем заглушку ниже.
+  useEffect(() => {
+    if (!loading && !user) void refresh();
+  }, [user, loading, refresh]);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<ProjectCreate>(EMPTY_FORM);
@@ -46,6 +56,7 @@ export default function Home() {
   const projectsQuery = useQuery({
     queryKey: ["projects"],
     queryFn: api.listProjects,
+    enabled: Boolean(user), // ждём готовности сессии (в т.ч. гостевой)
   });
 
   const priceZonesQuery = useQuery({
@@ -131,6 +142,56 @@ export default function Home() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {user?.role === "admin" && (
+              <Link
+                href="/admin"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+              >
+                <ShieldCheck className="size-4" /> Админ-панель
+              </Link>
+            )}
+            {user?.role === "guest" && (
+              <div className="flex items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5">
+                <div className="text-right">
+                  <div className="text-xs font-semibold text-slate-800">Гостевой режим</div>
+                  <div className="text-[11px] text-slate-500">
+                    проекты хранятся {user.guest_ttl_hours ?? 12} ч
+                    {user.tariff ? ` · ${user.tariff.name}` : ""}
+                  </div>
+                </div>
+                <Link
+                  href="/login"
+                  className="rounded-lg border border-sky-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100"
+                >
+                  Войти
+                </Link>
+              </div>
+            )}
+            {user && user.role !== "guest" && (
+              <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5">
+                <div className="text-right">
+                  <div className="text-xs font-semibold text-slate-800">{user.email}</div>
+                  <div className="text-[11px] text-slate-500">
+                    {user.role === "admin" ? "Администратор" : "Пользователь"}
+                    {user.tariff ? ` · ${user.tariff.name}` : ""}
+                    {user.tariff?.expired ? " · срок истёк" : ""}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void logout()}
+                  title="Выйти"
+                  className="inline-flex size-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <LogOut className="size-4" />
+                </button>
+              </div>
+            )}
+            {!user && loading && (
+              <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-500">
+                <Loader2 className="size-3.5 animate-spin" /> Подключение…
+              </div>
+            )}
             <Link
               href="/rules"
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
@@ -160,6 +221,35 @@ export default function Home() {
       </header>
 
       <div className="mx-auto w-full max-w-6xl flex-1 px-6 py-8">
+        {user?.role === "guest" && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs leading-relaxed text-sky-900">
+            <span>
+              Вы работаете без входа (гость): проекты и файлы автоматически удаляются через{" "}
+              <b>{user.guest_ttl_hours ?? 12} часов</b>, лимиты проверок заданы гостевым тарифом.
+              Войдите в учётную запись, чтобы хранить проекты постоянно.
+            </span>
+            <Link
+              href="/login"
+              className="shrink-0 rounded-lg bg-sky-600 px-3 py-1.5 font-semibold text-white hover:bg-sky-700"
+            >
+              Войти
+            </Link>
+          </div>
+        )}
+        {!user && !loading && (
+          <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">
+            Не удалось подключиться к серверу. Проверьте, что бэкенд запущен, и{" "}
+            <button
+              type="button"
+              onClick={() => void refresh()}
+              className="font-semibold text-emerald-700 hover:underline"
+            >
+              повторите подключение
+            </button>
+            .
+          </div>
+        )}
+
         <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div
             onDragOver={(e) => {

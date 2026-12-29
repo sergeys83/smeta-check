@@ -46,10 +46,9 @@ def _flt(val) -> float:
 def _norm_reason(s: str) -> str:
     return re.sub(r"\s+", " ", str(s or "").strip().lower().replace("ё", "е"))
 
-
-def _calc_expected_final_by_target(coef_rows: List[dict]) -> Dict[str, float]:
+def _calc_expected_final_by_target(coef_rows: List[dict], has_bim_otm_surcharge: bool = False) -> Dict[str, float]:
     """Перемножает значения CoefValue по каждому Target из списка <Coefficients><Coefficient>
-    с учетом правил наследования ГРАНД-Сметы (ПЗ -> ОТ/ЭМ/ОТМ/МАТ, ЗТ -> ОТ, ЗТМ -> ОТМ)."""
+    с учетом правил наследования ГРАНД-Сметы."""
     acc: Dict[str, float] = {}
     for row in coef_rows or []:
         if not isinstance(row, dict):
@@ -64,7 +63,6 @@ def _calc_expected_final_by_target(coef_rows: List[dict]) -> Dict[str, float]:
                 row_map[raw_target] = val
                 upper_to_orig[raw_target.upper()] = raw_target
 
-        # 1. Коэффициент к ПЗ распространяется на ОТ, ЭМ, ОТМ, МАТ (если для них не заданы свои значения)
         if "ПЗ" in upper_to_orig:
             pz_val = row_map[upper_to_orig["ПЗ"]]
             for sub_tgt in ("ОТ", "ЭМ", "ОТМ", "МАТ"):
@@ -72,16 +70,21 @@ def _calc_expected_final_by_target(coef_rows: List[dict]) -> Dict[str, float]:
                     row_map[sub_tgt] = pz_val
                     upper_to_orig[sub_tgt] = sub_tgt
 
-        # 2. Коэффициент к ЗТ автоматически переносится на ОТ, а к ЗТМ — на ОТМ
         if "ЗТ" in upper_to_orig and "ОТ" not in upper_to_orig:
             row_map["ОТ"] = row_map[upper_to_orig["ЗТ"]]
-        if "ЗТМ" in upper_to_orig and "ОТМ" not in upper_to_orig:
-            row_map["ОТМ"] = row_map[upper_to_orig["ЗТМ"]]
+            upper_to_orig["ОТ"] = "ОТ"
+        if "ЗТМ" in upper_to_orig:
+            ztm_val = row_map[upper_to_orig["ЗТМ"]]
+            if "ОТМ" not in upper_to_orig:
+                row_map["ОТМ"] = ztm_val
+            elif has_bim_otm_surcharge:
+                # В БИМ поправочный коэффициент к ОТМ вынесен в отдельную строку доплаты машинистам,
+                # поэтому в Final.ОТМ расценки остаётся только коэффициент расхода ЗТМ
+                row_map["ОТМ"] = ztm_val
 
         for target, val in row_map.items():
             acc[target] = acc.get(target, 1.0) * val
     return acc
-
 
 
 
@@ -150,6 +153,7 @@ def calc_14_01_work_final_coefficient(package: dict, ctx: dict) -> List[AuditIss
     for lsr in package.get("ЛСР") or []:
         if not isinstance(lsr, dict):
             continue
+        is_rim = str(lsr.get("method") or "БИМ").upper() == "РИМ"
         fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
 
@@ -164,7 +168,8 @@ def calc_14_01_work_final_coefficient(package: dict, ctx: dict) -> List[AuditIss
 
             pos = str(item.get("num", ""))
             code = str(item.get("code") or "").strip()
-            expected_map = _calc_expected_final_by_target(coef_rows)
+            has_bim_surch = (not is_rim) and bool(item.get("machinist_surcharges"))
+            expected_map = _calc_expected_final_by_target(coef_rows, has_bim_otm_surcharge=has_bim_surch)
 
             for target, actual_val in final_coefs.items():
                 exp_val = expected_map.get(target, 1.0)
@@ -190,10 +195,12 @@ def calc_14_01_work_final_coefficient(package: dict, ctx: dict) -> List[AuditIss
                     )
     return issues
 
-
 # ==============================================================================
 # CALC-14-02: Проверка значения итогового коэффициента к ресурсу
 # ==============================================================================
+
+
+
 @register_rule(
     code="CALC-14-02",
     name="Перемножение примененных коэффициентов к ресурсной строке",
@@ -205,6 +212,7 @@ def calc_14_02_resource_final_coefficient(package: dict, ctx: dict) -> List[Audi
     for lsr in package.get("ЛСР") or []:
         if not isinstance(lsr, dict):
             continue
+        is_rim = str(lsr.get("method") or "БИМ").upper() == "РИМ"
         fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or fn
 
@@ -213,21 +221,37 @@ def calc_14_02_resource_final_coefficient(package: dict, ctx: dict) -> List[Audi
                 continue
             pos = str(item.get("num", ""))
 
-            targets_to_check: List[Tuple[str, dict]] = []
+            targets_to_check: List[Tuple[str, dict, bool]] = []
             if not item.get("is_work", True):
-                targets_to_check.append((str(item.get("code") or "").strip(), item))
+                targets_to_check.append((str(item.get("code") or "").strip(), item, False))
             else:
                 for sub in item.get("resources") or []:
                     if isinstance(sub, dict):
-                        targets_to_check.append((str(sub.get("code") or "").strip(), sub))
+                        is_internal = not sub.get("is_unaccounted") and not sub.get("is_refined_override")
+                        targets_to_check.append((str(sub.get("code") or "").strip(), sub, is_internal))
 
-            for r_code, res_obj in targets_to_check:
+            for r_code, res_obj, is_internal in targets_to_check:
+                # Внутренние ресурсы расценки наследуют поправочные коэффициенты от самой расценки
+                if not is_rim and is_internal:
+                    continue
+
                 coef_rows = res_obj.get("coef_rows") or []
                 final_coefs = res_obj.get("final_coefs") or {}
                 if not coef_rows or not final_coefs:
                     continue
 
                 expected_map = _calc_expected_final_by_target(coef_rows)
+                r_name_low = str(res_obj.get("name") or "").lower()
+                is_bim_otm_surcharge = (
+                    not is_rim
+                    and res_obj.get("is_refined_override")
+                    and str(res_obj.get("res_type") or "") == "Machine"
+                    and ("доплата" in r_name_low or "машинист" in r_name_low)
+                )
+                if is_bim_otm_surcharge and "Стоимость" in expected_map:
+                    qty_k = expected_map.get("Расход", 1.0)
+                    expected_map["Стоимость"] = round((expected_map["Стоимость"] - 1.0) * qty_k, 6)
+
                 for target, actual_val in final_coefs.items():
                     exp_val = expected_map.get(target, 1.0)
                     if abs(_flt(actual_val) - exp_val) > COEF_TOLERANCE:

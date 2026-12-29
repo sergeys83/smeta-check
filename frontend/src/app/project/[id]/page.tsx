@@ -17,7 +17,7 @@
 import { buildDocNodes, type DocNode } from "@/lib/docTree";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
@@ -54,6 +54,7 @@ import { AuditDropzone } from "@/components/AuditDropzone";
 import { RulesSelector } from "@/components/RulesSelector";
 import { ProtocolBrowser } from "@/components/ProtocolBrowser";
 import { KacView } from "@/components/KacView";
+import { useAuth } from "@/components/AuthProvider";
 
 type TabKey = "files" | "project" | "protocol";
 
@@ -65,6 +66,13 @@ const TABS: { key: TabKey; label: string }[] = [
 
 export default function ProjectPage() {
   const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const { user, loading } = useAuth();
+
+  // Неавторизованных — на страницу входа
+  useEffect(() => {
+    if (!loading && !user) router.replace("/login");
+  }, [user, loading, router]);
   const queryClient = useQueryClient();
 
   const [tab, setTab] = useState<TabKey>("files");

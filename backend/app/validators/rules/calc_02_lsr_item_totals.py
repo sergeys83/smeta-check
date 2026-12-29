@@ -200,7 +200,6 @@ def calc_02_02_auxiliary_unnormalized_resources(package: dict, ctx: dict) -> Lis
                         )
     return issues
 
-
 @register_rule(
     code="CALC-02-03",
     name="Арифметика доплат к оплате труда машинистов (БИМ)",
@@ -208,7 +207,7 @@ def calc_02_02_auxiliary_unnormalized_resources(package: dict, ctx: dict) -> Lis
     group=GROUP,
 )
 def calc_02_03_machinist_surcharges(package: dict, ctx: dict) -> List[AuditIssue]:
-    """Проверяет доплаты к оплате труда машинистов (только БИМ 3.01)."""
+    """Проверяет доплаты к оплате труда машинистов (только БИМ 3.01) по двухшаговой формуле ГГЭ."""
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
         if str(lsr.get("method") or "").upper() == "РИМ":
@@ -220,17 +219,38 @@ def calc_02_03_machinist_surcharges(package: dict, ctx: dict) -> List[AuditIssue
         for item in lsr.get("items", []):
             pos = str(item.get("num", ""))
             code = str(item.get("code") or "").strip()
-            surcharges = item.get("machinist_surcharges") or []
+            otm_base = _flt(item.get("otm_base"))
+            otm_cur = _flt(item.get("otm_cur"))
 
-            for sc in surcharges:
-                sc_name = str(sc.get("name") or "Доплата к ОТМ").strip()
-                base_val = _flt(sc.get("base_amount") or item.get("otm_cur") or item.get("otm_base"))
-                coeff = _flt(sc.get("coeff") or sc.get("rate"))
-                act_val = _flt(sc.get("total"))
+            # Восстанавливаем индекс ОТМ позиции (например, 57.9)
+            idx_otm = round(otm_cur / otm_base, 4) if (otm_base > 0 and otm_cur > 0) else 1.0
 
-                if base_val > 0 and coeff > 0 and act_val > 0:
-                    expected = round(base_val * (coeff / 100.0), 2) if coeff > 5 else round(base_val * coeff, 2)
-                    if abs(act_val - expected) > RUB_TOLERANCE:
+            # Проверяем по вложенным ресурсам доплаты (где есть total_base, coeff и total_cur)
+            surch_resources = [
+                r for r in (item.get("resources") or [])
+                if isinstance(r, dict)
+                and r.get("is_refined_override")
+                and str(r.get("res_type") or "") == "Machine"
+                and ("доплата" in str(r.get("name") or "").lower() or "машинист" in str(r.get("name") or "").lower())
+            ]
+
+            for sr in surch_resources:
+                sc_name = str(sr.get("name") or "Доплата к ОТМ").strip()
+                sr_base = _flt(sr.get("total_base"))
+                sr_cur = _flt(sr.get("total_cur"))
+                sr_idx = _flt(sr.get("index")) or idx_otm
+                sr_coef = _flt(sr.get("coeff_price") or sr.get("coeff_val"))
+
+                # Шаг 1: сверка базисной доплаты (в поз. 3, 33, 51, 70 otm_base уже включает коэф. расхода, а sr_coef = (K-1)*K_расх)
+                fc = item.get("final_coefs") or {}
+                item_otm_coef = _flt(fc.get("ОТМ")) if isinstance(fc, dict) else 1.0
+                if item_otm_coef <= 0:
+                    item_otm_coef = 1.0
+                base_otm_clean = round(otm_base / item_otm_coef, 2) if item_otm_coef > 1.0 else otm_base
+
+                if base_otm_clean > 0 and sr_coef > 0 and sr_base > 0:
+                    exp_base = round(base_otm_clean * sr_coef, 2)
+                    if abs(sr_base - exp_base) > RUB_TOLERANCE:
                         issues.append(
                             AuditIssue(
                                 rule_code="CALC-02-03",
@@ -242,15 +262,40 @@ def calc_02_03_machinist_surcharges(package: dict, ctx: dict) -> List[AuditIssue
                                 position=pos,
                                 check_name="Арифметика доплат к оплате труда машинистов (БИМ)",
                                 description=(
-                                    f"В позиции {pos} ({code}) ЛСР ({lsr_num}) сумма доплаты «{sc_name}» "
-                                    f"не соответствует расчету от ОТМ ({base_val:.2f} руб.)."
+                                    f"В позиции {pos} ({code}) ЛСР ({lsr_num}) базисная сумма доплаты «{sc_name}» "
+                                    f"({sr_base:.2f} руб.) не соответствует расчету от базисной ОТМ ({base_otm_clean:.2f} × {sr_coef:g})."
                                 ),
-                                expected=f"{expected:.2f} руб.",
-                                actual=f"{act_val:.2f} руб.",
+                                expected=f"{exp_base:.2f} руб.",
+                                actual=f"{sr_base:.2f} руб.",
+                                severity="Ошибка",
+                            )
+                        )
+
+                # Шаг 2: сверка текущей доплаты = round(PriceTotalBase * Index, 2)
+                if sr_base > 0 and sr_idx > 0 and sr_cur > 0:
+                    exp_cur = round(sr_base * sr_idx, 2)
+                    if abs(sr_cur - exp_cur) > RUB_TOLERANCE:
+                        issues.append(
+                            AuditIssue(
+                                rule_code="CALC-02-03",
+                                stage=STAGE,
+                                group=GROUP,
+                                filename=fn,
+                                doc_type="ЛСР",
+                                smeta_num=lsr_num,
+                                position=pos,
+                                check_name="Арифметика доплат к оплате труда машинистов (БИМ)",
+                                description=(
+                                    f"В позиции {pos} ({code}) ЛСР ({lsr_num}) текущая сумма доплаты «{sc_name}» "
+                                    f"({sr_cur:.2f} руб.) не соответствует произведению базисной доплаты ({sr_base:.2f} руб.) на индекс ({sr_idx:g})."
+                                ),
+                                expected=f"{exp_cur:.2f} руб.",
+                                actual=f"{sr_cur:.2f} руб.",
                                 severity="Ошибка",
                             )
                         )
     return issues
+
 
 
 @register_rule(

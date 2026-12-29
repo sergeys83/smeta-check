@@ -3,6 +3,9 @@ fastapi==0.115.6
 uvicorn[standard]==0.34.0
 python-multipart==0.0.20
 
+# Авторизация (JWT)
+PyJWT==2.10.1
+
 # Парсеры сметных файлов
 lxml==5.3.0
 openpyxl==3.1.5

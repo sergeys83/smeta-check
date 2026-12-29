@@ -5,6 +5,16 @@ from app.parsers.grand_parser import is_grandsmeta_xml, parse_grandsmeta_xml
 from pathlib import Path
 from lxml import etree
 
+_SAFE_XML_PARSER = etree.XMLParser(
+    resolve_entities=False,
+    no_network=True,
+    dtd_validation=False,
+    load_dtd=False,
+    huge_tree=False,
+)
+_MAX_ARCHIVE_UNCOMPRESSED_BYTES = 500 * 1024 * 1024  # 500 МБ лимит на распакованный архив
+_MAX_ARCHIVE_ENTRIES = 2000
+
 
 def _txt(node: etree._Element | None, xpath: str, default: str = "") -> str:
     if node is None:
@@ -2005,7 +2015,7 @@ def _parse_ssrss_signatures(root: etree._Element) -> list[dict]:
 
 def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
     """Разбирает любой документ ГГЭ (ЛС, ОСР, ССР, КА, ВОР, ПЗ сметная, ПЗ проектная) по XSD-схемам Минстроя."""
-    root = etree.fromstring(xml_bytes)
+    root = etree.fromstring(xml_bytes, parser=_SAFE_XML_PARSER)
     meta_type = _txt(root, ".//*[local-name()='Meta']/*[local-name()='File']/*[local-name()='Type']")
 
     type_map = {
@@ -2701,6 +2711,8 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
         # Выходная форма ССРСС: шапка, главы 1-14, итого по главам, всего по расчету, подписи.
         # Правила (CC-01/CC-05) продолжают работать по плоскому списку items.
         
+        # Выходная форма ССРСС: шапка, главы 1-14, итого по главам, всего по расчету, подписи.
+        # Правила (CC-01/CC-05) продолжают работать по плоскому списку items.
         if doc_type == "ССРСС":
             extra_rows = []
             for r in root.xpath(
@@ -2752,10 +2764,20 @@ def parse_uploaded_package(files_data: list[tuple[str, bytes]]) -> dict:
             package["documents"].append(doc)
         elif ext in (".gsfx", ".zip"):
             with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                infos = [i for i in zf.infolist() if not i.is_dir()]
+                if len(infos) > _MAX_ARCHIVE_ENTRIES:
+                    raise ValueError(
+                        f"Архив «{filename}» содержит слишком много файлов ({len(infos)} > {_MAX_ARCHIVE_ENTRIES})"
+                    )
+                total_uncompressed = sum(i.file_size for i in infos)
+                if total_uncompressed > _MAX_ARCHIVE_UNCOMPRESSED_BYTES:
+                    raise ValueError(
+                        f"Архив «{filename}» превышает допустимый размер после распаковки "
+                        f"({total_uncompressed // (1024 * 1024)} МБ)"
+                    )
+
                 zip_entries: dict[str, bytes] = {}
-                for info in zf.infolist():
-                    if info.is_dir():
-                        continue
+                for info in infos:
                     inner_name = info.filename
                     if not (info.flag_bits & 0x800):
                         try:
@@ -2772,12 +2794,15 @@ def parse_uploaded_package(files_data: list[tuple[str, bytes]]) -> dict:
                     package[doc["doc_type"]].append(doc)
                     package["documents"].append(doc)
                     for att_name, att_bytes in gs_attachments.items():
-                        package["attached_files"].append(att_name)
-                        package["attached_files_data"][att_name] = att_bytes
+                        safe_att = Path(att_name).name
+                        package["attached_files"].append(safe_att)
+                        package["attached_files_data"][safe_att] = att_bytes
                     continue
 
                 for inner_name, file_bytes in zip_entries.items():
                     inner_base = Path(inner_name).name
+                    if not inner_base or inner_base.startswith("."):
+                        continue
                     inner_ext = Path(inner_base).suffix.lower()
                     if inner_ext in (".gge", ".xml"):
                         doc = parse_gge_document(inner_base, file_bytes)
@@ -2791,3 +2816,4 @@ def parse_uploaded_package(files_data: list[tuple[str, bytes]]) -> dict:
             package["attached_files"].append(Path(filename).name)
 
     return package
+

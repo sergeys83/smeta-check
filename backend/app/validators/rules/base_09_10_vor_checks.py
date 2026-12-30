@@ -91,7 +91,7 @@ def base_09_01_vor_file_links_presence(package: dict, ctx: dict) -> List[AuditIs
                     ),
                     expected="Указание имени файла ВОР и номера позиции в блоке <QTF>",
                     actual="Ссылки на файл ВОР отсутствуют во всём документе",
-                    severity="Ошибка",
+                    severity="Уведомление",
                 )
             )
         else:

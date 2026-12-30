@@ -4,6 +4,8 @@ import zipfile
 from app.parsers.grand_parser import is_grandsmeta_xml, parse_grandsmeta_xml
 from pathlib import Path
 from lxml import etree
+from app.parsers.bim_parser import parse_bim_lsr
+
 
 _SAFE_XML_PARSER = etree.XMLParser(
     resolve_entities=False,
@@ -2045,6 +2047,39 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
     header_meta = _extract_common_header_meta(root)
 
     # 1. ЛОКАЛЬНЫЙ СМЕТНЫЙ РАСЧЕТ (БИМ / РИМ)
+
+# 2. Внутри parse_gge_document(...) в ветке `if doc_type == "ЛСР":`
+#    сразу после определения `method` вставьте:
+def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
+    """Разбирает любой документ ГГЭ (ЛС, ОСР, ССР, КА, ВОР, ПЗ сметная, ПЗ проектная) по XSD-схемам Минстроя."""
+    root = etree.fromstring(xml_bytes, parser=_SAFE_XML_PARSER)
+    meta_type = _txt(root, ".//*[local-name()='Meta']/*[local-name()='File']/*[local-name()='Type']")
+
+    type_map = {
+        "ЛС": "ЛСР",
+        "ОСР": "ОСР",
+        "ССР": "ССРСС",
+        "КА": "КА",
+        "Ведомость объемов работ": "ВОР",
+        "Пояснительная записка": "ПЗ",
+        "ПЗ": "ПЗ",
+    }
+    if etree.QName(root).localname == "ExplanatoryNote":
+        doc_type = "ПЗ проектная"
+    else:
+        doc_type = type_map.get(meta_type, "ЛСР")
+
+    if doc_type == "ПЗ":
+        schema_loc = " ".join(str(v) for v in root.attrib.values())
+        if root.xpath("./*[local-name()='ExplanatoryNoteEstimate']") or "ExplanatoryNoteEstimate" in schema_loc:
+            doc_type = "ПЗ сметная"
+        else:
+            doc_type = "ПЗ проектная"
+
+    construction_name, object_name = _extract_construction_and_object(root, doc_type)
+    header_meta = _extract_common_header_meta(root)
+
+    # 1. ЛОКАЛЬНЫЙ СМЕТНЫЙ РАСЧЕТ (БИМ / РИМ)
     if doc_type == "ЛСР":
         schema_loc = " ".join(str(v) for v in root.attrib.values())
         if "ResourceIndexMethod" in schema_loc:
@@ -2053,10 +2088,10 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
             method = "БИМ"
         else:
             method = "БИМ" if root.xpath(".//*[local-name()='IndexType']") else "РИМ"
+
         full_num = _txt(root, ".//*[local-name()='Estimate']/*[local-name()='Num']") or Path(filename).stem
         s_num = _short_num(full_num, filename)
         name = _txt(root, ".//*[local-name()='Estimate']/*[local-name()='Name']")
-        costs = _extract_lsr_costs(root)
 
         snb_name = (
             _txt(root, ".//*[local-name()='Legal']/*[local-name()='Main']/*[local-name()='Name']")
@@ -2078,22 +2113,37 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
 
         cur_year = _txt(root, ".//*[local-name()='PriceLevelCur']/*[local-name()='Year']")
         base_year = _txt(root, ".//*[local-name()='PriceLevelBase']/*[local-name()='Year']")
-
         base_price_date = (
-                _extract_tdate(_find_first(root, ".//*[local-name()='PriceLevelBase']/*[local-name()='Date']"))
-                or _extract_tdate(_find_first(root, ".//*[local-name()='PriceLevelBase']"))
+            _extract_tdate(_find_first(root, ".//*[local-name()='PriceLevelBase']/*[local-name()='Date']"))
+            or _extract_tdate(_find_first(root, ".//*[local-name()='PriceLevelBase']"))
         )
-
         cur_quarter = _txt(root, ".//*[local-name()='PriceLevelCur']/*[local-name()='Quarter']")
         cur_date = _extract_tdate(_find_first(root, ".//*[local-name()='PriceLevelCur']/*[local-name()='Date']"))
         if cur_year and cur_quarter:
             cur_price_level = f"{cur_year}-Q{cur_quarter}"
         else:
-            cur_price_level = (
-                cur_quarter
-                or cur_date
-                or _txt(root, ".//*[local-name()='CurrentPriceLevel']")
-            )
+            cur_price_level = cur_quarter or cur_date or _txt(root, ".//*[local-name()='CurrentPriceLevel']")
+
+        if method == "БИМ":
+            bim_doc = parse_bim_lsr(filename, xml_bytes)
+            bim_doc.update({
+                "short_num": s_num,
+                "current_price_level": cur_price_level,
+                "snb_name": snb_name,
+                "snb_reg_num": snb_reg_num,
+                "snb_reg_date": snb_reg_date,
+                "snb_addon": snb_addon,
+                "price_level": "current",
+                "rim": None,
+                **header_meta,
+                "base_year": base_year,
+                "base_price_year": base_year,
+                "base_price_date": base_price_date,
+            })
+            return bim_doc
+
+        costs = _extract_lsr_costs(root)
+
 
         items = []
         sections = []

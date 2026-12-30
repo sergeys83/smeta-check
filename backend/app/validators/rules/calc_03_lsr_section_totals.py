@@ -37,7 +37,6 @@ def _is_tr(item: dict) -> bool:
     )
 
 
-
 def _is_eq(item: dict) -> bool:
     return (
         str(item.get("res_type") or "").strip() == "Equipment"
@@ -89,6 +88,7 @@ def _iter_sections(lsr: dict):
         if s_totals:
             yield s_num, s_name, s_totals, s_items
 
+
 def _sum_section_items(
     items: List[dict],
     sec_totals: dict | None = None,
@@ -111,9 +111,15 @@ def _sum_section_items(
     acc: Dict[str, float] = {k: 0.0 for k in keys}
     wb: Dict[str, Dict[str, float]] = {
         b: {
-            "ot_cur": 0.0, "mach_base": 0.0, "mat_base": 0.0,
-            "equip_base": 0.0, "nr_cur": 0.0, "sp_cur": 0.0,
-            "other_cur": 0.0, "trans_cur": 0.0,
+            "ot_cur": 0.0,
+            "mach_base": 0.0,
+            "mat_base": 0.0,
+            "emb_tr_cur": 0.0,
+            "equip_base": 0.0,
+            "nr_cur": 0.0,
+            "sp_cur": 0.0,
+            "other_cur": 0.0,
+            "trans_cur": 0.0,
         }
         for b in ("building", "mounting", "equipment", "other")
     }
@@ -177,6 +183,7 @@ def _sum_section_items(
 
             dir_b = _flt(item.get("direct_base")) or (ot_b + em_b + mat_b)
             dir_c = _flt(item.get("direct_cur")) or (ot_c + em_c + mat_c)
+            work_pure_mat_b = mat_b
 
             for sub_res in item.get("resources") or []:
                 if not isinstance(sub_res, dict):
@@ -193,11 +200,13 @@ def _sum_section_items(
                     sub_mat_b = sub_tot_b + sub_tr_b
                     sub_mat_c = sub_tot_c + sub_tr_c
 
+                    work_pure_mat_b += sub_tot_b
                     mat_b += sub_mat_b
                     mat_c += sub_mat_c
                     dir_b += sub_mat_b
                     dir_c += sub_mat_c
                     emb_tr_c += sub_tr_c
+                    wb[bucket]["emb_tr_cur"] += sub_tr_c
                     acc["trans_base"] += sub_tr_b
                     acc["trans_cur"] += sub_tr_c
 
@@ -205,16 +214,16 @@ def _sum_section_items(
                         acc["tc_mat_base"] += sub_tot_b
                         acc["tc_mat_cur"] += sub_tot_c
                 elif sub_tr_b != 0.0 or sub_tr_c != 0.0:
-                    if is_rim:
-                        mat_b += sub_tr_b
-                        dir_b += sub_tr_b
+                    mat_b += sub_tr_b
+                    dir_b += sub_tr_b
                     mat_c += sub_tr_c
                     dir_c += sub_tr_c
                     emb_tr_c += sub_tr_c
+                    wb[bucket]["emb_tr_cur"] += sub_tr_c
                     acc["trans_base"] += sub_tr_b
                     acc["trans_cur"] += sub_tr_c
 
-            pure_mat_b += mat_b
+            pure_mat_b += work_pure_mat_b
             acc["mat_base"] += mat_b
             acc["mat_cur"] += mat_c
             acc["mach_base"] += em_b
@@ -223,22 +232,20 @@ def _sum_section_items(
             acc["direct_cur"] += dir_c
 
             wb[bucket]["mach_base"] += em_b
-            wb[bucket]["mat_base"] += mat_b
+            wb[bucket]["mat_base"] += work_pure_mat_b
+
         else:
             tr_b = _flt(item.get("transport_base"))
             tr_c = _flt(item.get("transport_cur"))
             if tr_b or tr_c:
                 emb_tr_c += tr_c
+                wb[bucket]["emb_tr_cur"] += tr_c
                 acc["trans_base"] += tr_b
                 acc["trans_cur"] += tr_c
                 acc["total_base"] += tr_b
                 acc["total_cur"] += tr_c
-                wb[bucket]["trans_cur"] += tr_c
 
-            is_standalone_tr = is_tr and (
-                is_rim or str(item.get("work_type") or "").strip().lower() == "перевозка"
-            )
-            if is_standalone_tr:
+            if is_tr:
                 acc["standalone_trans_base"] += total_b
                 acc["standalone_trans_cur"] += total_c
                 acc["trans_base"] += total_b
@@ -246,16 +253,7 @@ def _sum_section_items(
                 acc["direct_base"] += total_b
                 acc["direct_cur"] += total_c
                 wb[bucket]["trans_cur"] += total_c
-            elif is_tr and not is_rim:
-                # Доставка материалов в составе строительных работ (например, автобетоносмеситель)
-                acc["mat_base"] += total_b
-                acc["mat_cur"] += total_c
-                acc["direct_base"] += total_b
-                acc["direct_cur"] += total_c
-                emb_tr_c += total_c
             elif is_eq:
-                ...
-
                 acc["equip_base"] += total_b
                 acc["equip_cur"] += total_c
                 wb[bucket]["equip_base"] += total_b
@@ -297,6 +295,7 @@ def _sum_section_items(
         else:
             acc["mach_cur"] = round(acc["mach_cur"] + acc["otm_surcharge_cur"], 2)
         acc["mach_base"] = round(acc["mach_base"] + acc["otm_surcharge_base"], 2)
+        acc["direct_base"] = round(acc["direct_base"] + acc["otm_surcharge_base"], 2)
 
         if pure_mat_b > 0 and mat_idx > 0:
             acc["mat_cur"] = round(pure_mat_b * mat_idx + emb_tr_c, 2)
@@ -318,19 +317,17 @@ def _sum_section_items(
             m_part = round(d["mach_base"] * mach_idx, 2) if (not has_em_c and mach_idx > 0) else 0.0
             surch_part = acc["otm_surcharge_cur"] if b_name == "building" else 0.0
             mat_part = round(d["mat_base"] * mat_idx, 2) if (d["mat_base"] > 0 and mat_idx > 0) else 0.0
-            emb_part = emb_tr_c if b_name == "building" else 0.0
             acc[f"{b_name}_cur"] = round(
-                d["ot_cur"] + m_part + surch_part + mat_part + emb_part + d["nr_cur"] + d["sp_cur"] + d["other_cur"] + d["trans_cur"],
+                d["ot_cur"] + m_part + surch_part + mat_part + d["emb_tr_cur"] + d["nr_cur"] + d["sp_cur"] + d["other_cur"] + d["trans_cur"],
                 2,
             )
-
 
         if acc["equip_cur"] > 0:
             acc["equipment_cur"] = acc["equip_cur"]
         else:
             eq_b = wb["equipment"]
             acc["equipment_cur"] = round(
-                (eq_b["equip_base"] * equip_idx if equip_idx > 0 else 0.0) + eq_b["trans_cur"],
+                (eq_b["equip_base"] * equip_idx if equip_idx > 0 else 0.0) + eq_b["emb_tr_cur"] + eq_b["trans_cur"],
                 2,
             )
 
@@ -347,9 +344,9 @@ def _check_sec(
     total_keys: Tuple[str, ...],
     calc_key: str,
 ) -> List[AuditIssue]:
-    issues: List[AuditIssue] = list()
+    issues: List[AuditIssue] = []
 
-    for lsr in package.get("ЛСР") or list():
+    for lsr in package.get("ЛСР") or []:
         if not isinstance(lsr, dict):
             continue
 
@@ -373,19 +370,15 @@ def _check_sec(
             expected_val = calc_map[calc_key]
 
             if rule_code in ("CALC-03-23", "CALC-03-24"):
-                if method == "РИМ":
-                    if actual_val == 0.0:
-                        continue
-                    expected_val = calc_map.get(
-                        "standalone_trans_base" if rule_code == "CALC-03-23" else "standalone_trans_cur",
-                        0.0,
-                    )
-                else:
-                    missing_tr = calc_map.get(
-                        "standalone_trans_base" if rule_code == "CALC-03-23" else "standalone_trans_cur",
-                        0.0,
-                    )
-                    if actual_val == 0.0 and missing_tr > 0:
+                expected_val = calc_map.get(
+                    "standalone_trans_base" if rule_code == "CALC-03-23" else "standalone_trans_cur",
+                    0.0,
+                )
+                has_tag = bool(sec_totals.get("has_trans_tag", actual_val > 0))
+                if method == "РИМ" and actual_val == 0.0:
+                    continue
+                if not has_tag and actual_val == 0.0:
+                    if expected_val > 0:
                         issues.append(
                             AuditIssue(
                                 rule_code=rule_code,
@@ -400,38 +393,14 @@ def _check_sec(
                                     f"Не указана стоимость перевозки в итогах по разделу "
                                     f"({sec_num} {sec_name[:60]})."
                                 ),
-                                expected=f"{missing_tr:.2f} руб.",
+                                expected=f"{expected_val:.2f} руб.",
                                 actual="-",
                                 severity="Замечание",
                             )
                         )
-                        continue
-                    expected_val = missing_tr
-            if (
-                rule_code == "CALC-03-20"
-                and method != "РИМ"
-                and calc_map.get("standalone_trans_cur", 0.0) > 0
-                and abs(actual_val - (expected_val + calc_map["standalone_trans_cur"])) <= RUB_TOLERANCE
-            ):
-                continue
+                    continue
 
             if (actual_val == 0.0 and expected_val == 0.0) or (calc_key.startswith("tc_") and actual_val == 0.0):
-                continue
-
-            if (
-                rule_code == "CALC-03-01"
-                and method != "РИМ"
-                and calc_map.get("standalone_trans_base", 0.0) > 0
-                and abs(actual_val - (expected_val + calc_map["standalone_trans_base"])) <= RUB_TOLERANCE
-            ):
-                continue
-
-            if (
-                rule_code == "CALC-03-02"
-                and method != "РИМ"
-                and calc_map.get("standalone_trans_cur", 0.0) > 0
-                and abs(actual_val - (expected_val + calc_map["standalone_trans_cur"])) <= RUB_TOLERANCE
-            ):
                 continue
 
             if (
@@ -440,6 +409,17 @@ def _check_sec(
                 and abs(actual_val - round(calc_map["direct_cur"] + calc_map["nr_cur"] + calc_map["sp_cur"], 2)) <= RUB_TOLERANCE
             ):
                 continue
+            if rule_code == "CALC-03-02" and method != "РИМ":
+                continue
+                
+            if (
+                rule_code == "CALC-03-20"
+                and method != "РИМ"
+                and calc_map.get("standalone_trans_cur", 0.0) > 0
+                and abs(actual_val - round(expected_val + calc_map["standalone_trans_cur"], 2)) <= RUB_TOLERANCE
+            ):
+                continue
+            
 
             if abs(actual_val - expected_val) > RUB_TOLERANCE:
                 issues.append(

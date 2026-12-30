@@ -46,6 +46,12 @@ def _surcharges_sum(item: dict, level: str) -> float:
     stage=STAGE,
     group=GROUP,
 )
+@register_rule(
+    code="CALC-06-01",
+    name="Несоответствие затрат труда машинистов",
+    stage=STAGE,
+    group=GROUP,
+)
 def calc_06_01_machinist_labor_costs(package: dict, ctx: dict) -> List[AuditIssue]:
     issues: List[AuditIssue] = []
     for lsr in package.get("ЛСР", []):
@@ -63,13 +69,14 @@ def calc_06_01_machinist_labor_costs(package: dict, ctx: dict) -> List[AuditIssu
             if mach_entries:
                 expected_ztm = round(sum(_flt(mc.get("qty")) for mc in mach_entries), 4)
             else:
-                if item.get("coef_rows") or item.get("final_coef_formulas"):
-                    continue
                 unit_ztm = _flt(item.get("unit_ztm"))
                 qty = _flt(item.get("qty"))
                 if unit_ztm == 0.0 or qty == 0.0:
                     continue
-                expected_ztm = round(unit_ztm * qty, 4)
+                ztm_coef = _item_bim_coef(item, "ЗТМ")
+                if ztm_coef == 1.0:
+                    ztm_coef = _item_bim_coef(item, "ОТМ")
+                expected_ztm = round(unit_ztm * qty * ztm_coef, 4)
 
             if (actual_ztm != 0.0 or expected_ztm != 0.0) and abs(actual_ztm - expected_ztm) > QTY_TOLERANCE:
                 pos = str(item.get("num", ""))
@@ -94,6 +101,7 @@ def calc_06_01_machinist_labor_costs(package: dict, ctx: dict) -> List[AuditIssu
                     )
                 )
     return issues
+
 
 
 

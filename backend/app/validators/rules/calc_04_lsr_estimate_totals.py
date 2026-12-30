@@ -43,6 +43,7 @@ def _resolve_indices(lsr: dict) -> Tuple[float, float, float]:
 
     return mach_idx, mat_idx, equip_idx
 
+
 def _sum_lsr_with_sections(lsr: dict) -> Dict[str, float]:
     is_rim = str(lsr.get("method") or "БИМ").upper() == "РИМ"
     keys = (
@@ -90,7 +91,6 @@ def _sum_lsr_with_sections(lsr: dict) -> Dict[str, float]:
         ot_c = _flt(item.get("ot_cur"))
         otm_b = _flt(item.get("otm_base"))
         otm_c = _flt(item.get("otm_cur"))
-
         acc["nr_base"] += nr_b
         acc["nr_cur"] += nr_c
         acc["sp_base"] += sp_b
@@ -135,6 +135,7 @@ def _sum_lsr_with_sections(lsr: dict) -> Dict[str, float]:
 
             dir_b = _flt(item.get("direct_base")) or (ot_b + em_b + mat_b)
             dir_c = _flt(item.get("direct_cur")) or (ot_c + em_c + mat_c)
+            work_pure_mat_b = mat_b
 
             for sub_res in item.get("resources") or []:
                 if not isinstance(sub_res, dict):
@@ -151,6 +152,7 @@ def _sum_lsr_with_sections(lsr: dict) -> Dict[str, float]:
                     sub_mat_b = sub_tot_b + sub_tr_b
                     sub_mat_c = sub_tot_c + sub_tr_c
 
+                    work_pure_mat_b += sub_tot_b
                     mat_b += sub_mat_b
                     mat_c += sub_mat_c
                     dir_b += sub_mat_b
@@ -163,23 +165,22 @@ def _sum_lsr_with_sections(lsr: dict) -> Dict[str, float]:
                         acc["tc_mat_base"] += sub_tot_b
                         acc["tc_mat_cur"] += sub_tot_c
                 elif sub_tr_b != 0.0 or sub_tr_c != 0.0:
-                    if is_rim:
-                        mat_b += sub_tr_b
-                        dir_b += sub_tr_b
+                    mat_b += sub_tr_b
+                    dir_b += sub_tr_b
                     mat_c += sub_tr_c
                     dir_c += sub_tr_c
                     emb_tr_c += sub_tr_c
                     acc["trans_base"] += sub_tr_b
                     acc["trans_cur"] += sub_tr_c
 
-
-            pure_mat_b += mat_b
+            pure_mat_b += work_pure_mat_b
             acc["mat_base"] += mat_b
             acc["mat_cur"] += mat_c
             acc["mach_base"] += em_b
             acc["mach_cur"] += em_c
             acc["direct_base"] += dir_b
             acc["direct_cur"] += dir_c
+
 
         else:
             tr_b = _flt(item.get("transport_base"))
@@ -190,7 +191,6 @@ def _sum_lsr_with_sections(lsr: dict) -> Dict[str, float]:
                 acc["trans_cur"] += tr_c
                 acc["total_base"] += tr_b
                 acc["total_cur"] += tr_c
-
             if is_tr:
                 acc["standalone_trans_base"] += total_b
                 acc["standalone_trans_cur"] += total_c
@@ -223,7 +223,12 @@ def _sum_lsr_with_sections(lsr: dict) -> Dict[str, float]:
     if not is_rim:
         mach_idx, mat_idx, equip_idx = _resolve_indices(lsr)
         if not has_em_c and acc["mach_base"] > 0 and mach_idx > 0:
-            acc["mach_cur"] = round(acc["mach_base"] * mach_idx, 2)
+            acc["mach_cur"] = round(acc["mach_base"] * mach_idx + acc["otm_surcharge_cur"], 2)
+        else:
+            acc["mach_cur"] = round(acc["mach_cur"] + acc["otm_surcharge_cur"], 2)
+        acc["mach_base"] = round(acc["mach_base"] + acc["otm_surcharge_base"], 2)
+        acc["direct_base"] = round(acc["direct_base"] + acc["otm_surcharge_base"], 2)
+
         if pure_mat_b > 0 and mat_idx > 0:
             acc["mat_cur"] = round(pure_mat_b * mat_idx + emb_tr_c, 2)
         if acc["equip_base"] > 0 and equip_idx > 0:
@@ -239,13 +244,13 @@ def _sum_lsr_with_sections(lsr: dict) -> Dict[str, float]:
                 2,
             )
 
+
     acc["no_trans_base"] = acc["total_base"] - acc["trans_base"]
     acc["no_trans_cur"] = acc["total_cur"] - acc["trans_cur"]
     acc["fot_base"] = acc["ot_base"] + acc["otm_base"] + acc["otm_surcharge_base"]
     acc["fot_cur"] = acc["ot_cur"] + acc["otm_cur"] + acc["otm_surcharge_cur"]
 
     return {k: round(v, 2) for k, v in acc.items()}
-
 
 
 def _check_est(
@@ -257,9 +262,9 @@ def _check_est(
     unit: str = "руб.",
     tol: float = RUB_TOLERANCE,
 ) -> List[AuditIssue]:
-    issues: List[AuditIssue] = list()
+    issues: List[AuditIssue] = []
 
-    for lsr in package.get("ЛСР") or list():
+    for lsr in package.get("ЛСР") or []:
         if not isinstance(lsr, dict) or not lsr.get("items"):
             continue
 
@@ -282,7 +287,6 @@ def _check_est(
 
         lsr_fn = lsr.get("filename", "")
         lsr_num = lsr.get("full_num") or lsr.get("short_num") or lsr_fn
-        
         if (
             rule_code == "CALC-04-28"
             and method != "РИМ"
@@ -292,19 +296,15 @@ def _check_est(
             continue
 
         if rule_code in ("CALC-04-31", "CALC-04-32"):
-            if method == "РИМ":
-                if actual_val == 0.0:
-                    continue
-                expected_val = calc_map.get(
-                    "standalone_trans_base" if rule_code == "CALC-04-31" else "standalone_trans_cur",
-                    0.0,
-                )
-            else:
-                missing_tr = calc_map.get(
-                    "standalone_trans_base" if rule_code == "CALC-04-31" else "standalone_trans_cur",
-                    0.0,
-                )
-                if missing_tr > 0:
+            expected_val = calc_map.get(
+                "standalone_trans_base" if rule_code == "CALC-04-31" else "standalone_trans_cur",
+                0.0,
+            )
+            has_tag = bool(costs_dict.get("has_trans_tag", actual_val > 0))
+            if method == "РИМ" and actual_val == 0.0:
+                continue
+            if not has_tag and actual_val == 0.0:
+                if expected_val > 0:
                     issues.append(
                         AuditIssue(
                             rule_code=rule_code,
@@ -316,7 +316,7 @@ def _check_est(
                             position="Итоги по смете",
                             check_name=check_name,
                             description=f"Не указана итоговая стоимость перевозки по смете ({lsr_num}).",
-                            expected=f"{missing_tr:.2f} {unit}",
+                            expected=f"{expected_val:.2f} {unit}",
                             actual="-",
                             severity="Замечание",
                         )
@@ -327,23 +327,6 @@ def _check_est(
             (actual_val == 0.0 and expected_val == 0.0)
             or (calc_key.startswith("tc_") and actual_val == 0.0)
             or (rule_code in ("CALC-04-01", "CALC-04-02", "CALC-04-03", "CALC-04-04") and actual_val == 0.0)
-        ):
-            continue
-
-
-        if (
-            rule_code == "CALC-04-05"
-            and method != "РИМ"
-            and calc_map.get("standalone_trans_base", 0.0) > 0
-            and abs(actual_val - (expected_val + calc_map["standalone_trans_base"])) <= tol
-        ):
-            continue
-
-        if (
-            rule_code == "CALC-04-06"
-            and method != "РИМ"
-            and calc_map.get("standalone_trans_cur", 0.0) > 0
-            and abs(actual_val - (expected_val + calc_map["standalone_trans_cur"])) <= tol
         ):
             continue
 
@@ -379,7 +362,6 @@ def _check_est(
     return issues
 
 
-
 @register_rule(
     code="CALC-04-01",
     name="Некорректный расчет пусконаладочных работ вхолостую",
@@ -410,8 +392,6 @@ def calc_04_02_load_pnr(package: dict, ctx: dict) -> List[AuditIssue]:
         cost_keys=("load_total_rub", "load_cur"),
         calc_key="load_cur",
     )
-
-
 @register_rule(
     code="CALC-04-03",
     name="Проверка итогового значения стоимости без учета перевозки по смете в базисном уровне цен",
@@ -570,8 +550,6 @@ def calc_04_12_tc_mat_cur(package: dict, ctx: dict) -> List[AuditIssue]:
         cost_keys=("tc_mat_rub",),
         calc_key="tc_mat_cur",
     )
-
-
 @register_rule(
     code="CALC-04-13",
     name="Проверка итоговой стоимости ресурсов ТЦ (оборудование) по смете в базисном уровне цен",
@@ -586,6 +564,7 @@ def calc_04_13_tc_equip_base(package: dict, ctx: dict) -> List[AuditIssue]:
         cost_keys=("tc_equip_base_rub",),
         calc_key="tc_equip_base",
     )
+
 
 @register_rule(
     code="CALC-04-14",
@@ -893,6 +872,7 @@ def calc_04_32_trans_cur(package: dict, ctx: dict) -> List[AuditIssue]:
         cost_keys=("trans_cur_rub", "transport_rub"),
         calc_key="trans_cur",
     )
+
 
 @register_rule(
     code="CALC-04-33",

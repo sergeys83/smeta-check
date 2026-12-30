@@ -8,8 +8,8 @@ from app.validators.rules.calc_03_lsr_section_totals import (
     _is_eq,
 )
 
-STAGE = "Этап 3. Проверка расчетов"
-GROUP = "Проверка расчетов итогов по смете"
+STAGE = "Этап 2. Математический и индексный аудит расчетов"
+GROUP = "Сводный баланс итоговых показателей по локальной смете в целом"
 
 RUB_TOLERANCE = 0.05
 QTY_TOLERANCE = 0.01

@@ -13,7 +13,8 @@ const PAGE_SIZE = 200;
  *  - если протокол обрезан — предупреждение и постраничная догрузка
  *    полного протокола с сервера (GET /audit-runs/{id}/findings);
  *  - фильтры: значимость, правило, документ;
- *  - скачивание ПОЛНОГО Protocol_Audit.xlsx из сохранённого протокола.
+ *  - скачивание ПОЛНОГО Protocol_Audit.xlsx и выгрузка ПО ФИЛЬТРУ
+ *    (значимость/правило/документ) из сохранённого протокола.
  */
 export function ProtocolBrowser({
   projectId,
@@ -75,14 +76,24 @@ export function ProtocolBrowser({
     return result.protocol_all ?? [];
   }, [hasServerProtocol, page, result.protocol_all]);
 
-  const downloadFull = async () => {
+  const downloadFull = async (filtered: boolean) => {
     setDownloading(true);
     setError(null);
     try {
       if (!hasServerProtocol) {
         throw new Error("Протокол устарел (нет идентификатора прогона) — запустите проверку заново");
       }
-      await api.downloadRunProtocolExcel(projectId, runId!);
+      await api.downloadRunProtocolExcel(
+        projectId,
+        runId!,
+        filtered
+          ? {
+              severity: severity || undefined,
+              ruleCode: ruleCode || undefined,
+              filename: filename || undefined,
+            }
+          : undefined,
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Не удалось выгрузить Excel");
     } finally {
@@ -223,10 +234,26 @@ export function ProtocolBrowser({
             Сбросить фильтры
           </button>
         )}
+        {hasFilters && (
+          <button
+            type="button"
+            disabled={downloading}
+            onClick={() => downloadFull(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
+            title="Выгрузить в Excel только замечания по установленному фильтру"
+          >
+            {downloading ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Download className="h-4 w-4" />
+            )}
+            Excel по фильтру
+          </button>
+        )}
         <button
           type="button"
           disabled={downloading}
-          onClick={downloadFull}
+          onClick={() => downloadFull(false)}
           className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-60"
           title="Полный протокол со всеми замечаниями"
         >

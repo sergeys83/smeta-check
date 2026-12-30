@@ -328,8 +328,12 @@ def _parse_bim_item(
         tot_cur_n = _first(_first(cost, "Totals"), "Current")
         tot_nat_n = _first(_first(cost, "Totals"), "Natural")
 
-        ovh_n = _first(item, "Overheads") or _first(item, "Overhead")
-        prf_n = _first(item, "Profits") or _first(item, "Profit")
+        ovh_n = _first(item, "Overheads")
+        if ovh_n is None:
+            ovh_n = _first(item, "Overhead")
+        prf_n = _first(item, "Profits")
+        if prf_n is None:
+            prf_n = _first(item, "Profit")
 
         def _coef_reasons(n: etree._Element | None) -> str:
             if n is None:
@@ -565,6 +569,7 @@ def _parse_bim_item(
                 _txt(res_n, "./*[local-name()='Consumption']")
                 or _txt(res_n, "./*[local-name()='Quantity']")
             ),
+            "qty_formula": _txt(item, "./*[local-name()='QuantityFormula']"),
             "price_base_unit": _flt(_txt(res_n, "./*[local-name()='PricePerUnitBase']")),
             "price_cur_unit": _flt(_txt(res_n, "./*[local-name()='PricePerUnitCur']")),
             "coeff_val": c_price,

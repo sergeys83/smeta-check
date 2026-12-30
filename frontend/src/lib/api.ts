@@ -40,6 +40,21 @@ export interface DocCosts {
   other?: number;
   idle_total?: number;
   has_idle?: boolean;
+  /* ЛСР БИМ: стоимость в рублях + элементы затрат. */
+  total_rub?: number; total_base_rub?: number;
+  building_rub?: number; building_base_rub?: number;
+  mounting_rub?: number; mounting_base_rub?: number;
+  equipment_rub?: number; equipment_base_rub?: number;
+  other_rub?: number; other_base_rub?: number;
+  direct_rub?: number; direct_base_rub?: number;
+  ot_rub?: number; ot_base_rub?: number;
+  otm_rub?: number; otm_base_rub?: number;
+  fot_rub?: number; fot_base_rub?: number;
+  nr_rub?: number; nr_base_rub?: number;
+  sp_rub?: number; sp_base_rub?: number;
+  mach_rub?: number; mat_rub?: number;
+  zt_total?: number; ztm_total?: number;
+  mach_index?: number; mat_index?: number; equip_index?: number;
 }
 
 export interface DocItem {
@@ -213,6 +228,102 @@ export interface VorData {
   sections: VorSection[];
 }
 
+/* ===== ЛСР БИМ: выходная форма по шаблону LocalEstimateBaseIndexMethod-3_01 ===== */
+
+/** Раздел ЛСР БИМ: итоги (SectionPrice) лежат на разделе плоскими полями. */
+export interface BimSection {
+  num: string;
+  name?: string;
+  items?: BimItem[];
+  total_base?: number; total_cur?: number;
+  direct_base?: number; direct_cur?: number;
+  ot_base?: number; ot_cur?: number;
+  otm_base?: number; otm_cur?: number;
+  fot_base?: number; fot_cur?: number;
+  nr_base?: number; nr_cur?: number;
+  sp_base?: number; sp_cur?: number;
+  mach_base?: number; mach_cur?: number;
+  mat_base?: number; mat_cur?: number;
+  equip_base?: number; equip_cur?: number;
+  other_base?: number; other_cur?: number;
+  zt?: number; ztm?: number;
+  blocks?: Record<string, BimPriceBlock>;
+}
+
+/** Элемент затрат / ресурс внутри позиции БИМ. */
+export interface BimResource {
+  res_type?: string; num?: string; code?: string; name?: string; unit?: string;
+  qty?: number; qty_per_unit?: number; qty_formula?: string;
+  price_base_unit?: number; price_cur_unit?: number;
+  total_base?: number; total_cur?: number; index?: number;
+  is_unaccounted?: boolean; transport_cur?: number;
+}
+
+/** Позиция ЛСР БИМ: расценка (Cost) или отдельный ресурс (Material/Equipment/...). */
+export interface BimItem {
+  item_kind?: string; is_work?: boolean; res_type?: string;
+  num?: string; prefix?: string; raw_code?: string; code?: string; name?: string; unit?: string;
+  section_num?: string; section_name?: string;
+  qty?: number; qty_unit?: number; qty_formula?: string;
+  work_type?: string; summary_type?: string;
+  unit_pz?: number; unit_ot?: number; unit_otm?: number; unit_em?: number; unit_mat?: number;
+  unit_zt?: number; unit_ztm?: number; zt?: number; ztm?: number;
+  direct_base?: number; direct_cur?: number;
+  ot_base?: number; ot_cur?: number;
+  otm_base?: number; otm_cur?: number;
+  em_base?: number; em_cur?: number;
+  mat_base?: number; mat_cur?: number;
+  fot_base?: number; fot_cur?: number;
+  nr_base?: number; nr_cur?: number;
+  sp_base?: number; sp_cur?: number;
+  total_base?: number; total_cur?: number;
+  item_total_base?: number; item_total_cur?: number;
+  qty_per_unit?: number; price_base_unit?: number; price_cur_unit?: number;
+  index?: number; index_val?: number;
+  indices_map?: Record<string, number>;
+  indices?: { type?: string; value?: number }[];
+  final_coefs?: Record<string, number>;
+  nr?: BimNrSp | null;
+  sp?: BimNrSp | null;
+  resources?: BimResource[];
+  idle_percent?: number; load_percent?: number;
+}
+
+/** НР или СП позиции БИМ. */
+export interface BimNrSp {
+  code?: string; name?: string; target?: string;
+  rate?: number; base_rate?: number;
+  value_base?: number; value_cur?: number;
+  coeff_reasons?: string;
+}
+
+/** Блок итогов БИМ (Total/Price/Direct/WorkersSalary/.../Overhead/Profit). */
+export interface BimPriceBlock {
+  total_base?: number; total_cur?: number;
+  price_base?: number; price_cur?: number;
+  direct_base?: number; direct_cur?: number;
+  ot_base?: number; ot_cur?: number;
+  otm_base?: number; otm_cur?: number;
+  fot_base?: number; fot_cur?: number;
+  nr_base?: number; nr_cur?: number;
+  sp_base?: number; sp_cur?: number;
+  mach_base?: number; mach_cur?: number;
+  mat_base?: number; mat_cur?: number;
+  equip_base?: number; equip_cur?: number;
+  other_base?: number; other_cur?: number;
+  idle_base?: number; idle_cur?: number;
+  load_base?: number; load_cur?: number;
+  zt?: number; ztm?: number;
+}
+
+/** EstimatePrice целиком: сводка + разбивка по видам работ. */
+export interface BimPriceContainer extends BimPriceBlock {
+  blocks?: Record<string, BimPriceBlock>;
+  building_base?: number; building_cur?: number;
+  mounting_base?: number; mounting_cur?: number;
+  equip_base?: number; equip_cur?: number;
+}
+
 export interface PackageDocument {
   doc_type: "ЛСР" | "ОСР" | "ССРСС" | "ВОР" | "КА" | "ПЗ сметная" | "ПЗ проектная" | string;
   method?: string; // для ЛСР: БИМ | РИМ
@@ -224,6 +335,7 @@ export interface PackageDocument {
   object_name?: string;
   reason?: string;
   price_level?: string;
+  current_price_level?: string;
   costs?: DocCosts;
   items?: DocItem[];
   pz?: PzData;
@@ -244,6 +356,21 @@ export interface PackageDocument {
   osr?: OsrData | null;
   /** ВОР (QuantityTakeoff-3_01): шапка, разделы, позиции. */
   vor?: VorData | null;
+  /** ЛСР БИМ: итоги сметы (EstimatePrice) и реквизиты шапки выходной формы. */
+  estimate_price?: BimPriceContainer;
+  soft?: string;
+  legal_main?: RimLegalPart | null;
+  legal_metodology?: RimLegalPart | null;
+  legal_overheads?: RimLegalPart | null;
+  legal_profits?: RimLegalPart | null;
+  legal_indexes?: RimLegalPart | null;
+  salary?: string;
+  region?: string;
+  subregion?: string;
+  price_zone?: string;
+  compose_fio?: string;
+  verify_fio?: string;
+  base_price_date?: string;
 }
 
 /* ===== ЛСР РИМ: выходная форма по шаблону LocalEstimateResourceIndexMethod-3_01 ===== */
@@ -1048,8 +1175,19 @@ export const api = {
    * Не требует передавать протокол из браузера — работает даже когда
    * протокол обрезан в ответе audit (этап 0).
    */
-  downloadRunProtocolExcel: async (id: number | string, runId: number) => {
-    const r = await fetch(`${API_BASE}/api/projects/${id}/audit-runs/${runId}/protocol-excel`);
+  downloadRunProtocolExcel: async (
+    id: number | string,
+    runId: number,
+    filters?: { severity?: string; ruleCode?: string; filename?: string },
+  ) => {
+    const qs = new URLSearchParams();
+    if (filters?.severity) qs.set("severity", filters.severity);
+    if (filters?.ruleCode) qs.set("rule_code", filters.ruleCode);
+    if (filters?.filename) qs.set("filename", filters.filename);
+    const query = qs.toString();
+    const r = await fetch(
+      `${API_BASE}/api/projects/${id}/audit-runs/${runId}/protocol-excel${query ? `?${query}` : ""}`,
+    );
     if (!r.ok) {
       const err = await r.text().catch(() => r.statusText);
       throw new Error(err || `Ошибка запроса: ${r.status}`);

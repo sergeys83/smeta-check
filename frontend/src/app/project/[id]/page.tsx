@@ -10,7 +10,8 @@
  * Кнопка «Проверить» запускает все проверки и формирует протокол (Excel + в окне
  * браузера). Протокол хранится в состоянии страницы и не слетает при переключении
  * вкладок, пока мы находимся в этом проекте.
- * Кнопка «Excel-протокол» только выгружает уже готовый протокол в .xlsx — без
+ * Скачивание Excel — только из сформированного протокола (вкладка «Протокол»);
+ * выгрузка возможна полная и по установленному фильтру (значимость/правило/документ).
  * повторного запуска проверок.
  */
 "use client";
@@ -42,6 +43,8 @@ import {
   type PzpRefDocument,
   type PzpSectionData,
   type RimData,
+  type BimItem,
+  type BimSection,
   type RimItem,
   type RimPriceBlock,
   type RimResource,
@@ -85,7 +88,6 @@ export default function ProjectPage() {
 
   const [selectedDocKey, setSelectedDocKey] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
-  const [downloading, setDownloading] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
   const [uploadInfo, setUploadInfo] = useState<string | null>(null);
   const [result, setResult] = useState<AuditResponse | null>(null);
@@ -226,27 +228,7 @@ export default function ProjectPage() {
     }
   };
 
-  const downloadExcel = async () => {
-    if (!hasStoredFiles || downloading) return;
-    if (!result) {
-      setPageError("Сначала нажмите «Проверить» — протокол ещё не сформирован.");
-      return;
-    }
-    setDownloading(true);
-    setPageError(null);
-    try {
-      // Полный протокол хранится на сервере (JSONL прогона) — Excel собирается
-      // там же по лёгкому GET-роуту, браузер ничего не передаёт.
-      if (typeof result.run_id !== "number") {
-        throw new Error("Протокол устарел (нет идентификатора прогона) — запустите проверку заново");
-      }
-      await api.downloadRunProtocolExcel(id, result.run_id);
-    } catch (e) {
-      setPageError(e instanceof Error ? e.message : "Не удалось выгрузить Excel");
-    } finally {
-      setDownloading(false);
-    }
-  };
+
 
   const selectedDoc = useMemo(() => {
     if (!selectedDocKey) return undefined;
@@ -299,20 +281,6 @@ export default function ProjectPage() {
                   <PlayCircle className="size-4" /> Проверить
                 </>
               )}
-            </button>
-            <button
-              type="button"
-              disabled={!hasStoredFiles || downloading}
-              onClick={downloadExcel}
-              className="inline-flex items-center gap-2 rounded-lg bg-slate-700 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300"
-              title="Выгрузить готовый протокол в Protocol_Audit.xlsx (без запуска проверок)"
-            >
-              {downloading ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <Download className="size-4" />
-              )}
-              Excel-протокол
             </button>
           </div>
         </div>
@@ -1248,7 +1216,10 @@ function DocumentView({ doc }: { doc: PackageDocument }) {
 
       {!doc.ssr && doc.rim && <LsrRimView doc={doc} />}
 
-      {!doc.ssr && !doc.rim && costs && (
+      {/* ЛСР БИМ: выходная форма (СМР/ПНР) */}
+      {!doc.ssr && !doc.rim && doc.method === "БИМ" && <LsrBimView doc={doc} />}
+
+      {!doc.ssr && !doc.rim && doc.method !== "БИМ" && costs && (
         <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
           <CostCell label="Всего" value={costs.total} />
           <CostCell label="Строит." value={costs.building} />
@@ -1261,6 +1232,7 @@ function DocumentView({ doc }: { doc: PackageDocument }) {
 
       {!doc.ssr &&
       !doc.rim &&
+      doc.method !== "БИМ" &&
       doc.doc_type !== "КА" &&
       !doc.osr &&
       doc.doc_type !== "ВОР" &&
@@ -1304,6 +1276,7 @@ function DocumentView({ doc }: { doc: PackageDocument }) {
       ) : (
         !doc.ssr &&
         !doc.rim &&
+        doc.method !== "БИМ" &&
         doc.doc_type !== "ПЗ проектная" &&
         doc.doc_type !== "КА" &&
         !doc.osr &&
@@ -1514,6 +1487,604 @@ function SsrssView({ doc }: { doc: PackageDocument }) {
         </PzSection>
       )}
     </>
+  );
+}
+
+/* ============ ЛСР БИМ: выходная форма (LocalEstimateBaseIndexMethod-3_01) ============ */
+
+/** Итоговая строка концевика раздела / итогов по смете: метрика слева,
+ *  сумма — в графе 12 (деньги) или графе 7 (затраты труда, чел.-ч). */
+function BimTotalRow({
+  label,
+  base,
+  cur,
+  zt,
+  bold = false,
+  italic = false,
+  indent = 0,
+}: {
+  label: string;
+  base?: number;
+  cur?: number;
+  zt?: number;
+  bold?: boolean;
+  italic?: boolean;
+  indent?: number;
+}) {
+  const cls = RIM_TDL + (bold ? " font-bold" : "") + (italic ? " italic" : "") + (indent === 1 ? " pl-5" : indent === 2 ? " pl-9" : "");
+  return (
+    <tr>
+      <td className={RIM_TDC} colSpan={2} />
+      <td className={cls}>{label}</td>
+      <td className={RIM_TD} colSpan={3} />
+      <td className={RIM_TD + (bold ? " font-bold" : "")}>{rimNum(zt)}</td>
+      <td className={RIM_TD} colSpan={2} />
+      <td className={RIM_TD + (bold ? " font-bold" : "")}>{rimMoney(base)}</td>
+      <td className={RIM_TD} />
+      <td className={RIM_TD + (bold ? " font-bold" : "")}>{rimMoney(cur)}</td>
+    </tr>
+  );
+}
+
+/** Ненулевая проверка: 0 не печатаем (как в ГРАНД-экспорте). */
+function bimHas(v?: number): boolean {
+  return !!v && Math.abs(v) > 1e-9;
+}
+
+/** Все строки одной расценки ЛСР БИМ: подстроки элементов затрат, как в
+ *  форме Минстроя (1 ОТ, 2 ЭМ, 3 в т.ч. ОТм, 4 М, ЗТ/ЗТм, Итого по расценке,
+ *  ФОТ, НР, СП, Всего по позиции). Работает и для СМР, и для ПНР — различие
+ *  только в данных (названия НР/СП, состав элементов). */
+function BimItemRows({ item }: { item: BimItem }) {
+  const qtyCoef =
+    item.final_coefs && bimHas(item.final_coefs["Расход"]) ? item.final_coefs["Расход"] : 1;
+
+  const elemRow = (
+    num: string,
+    title: string,
+    unitVal: number | undefined,
+    baseVal: number | undefined,
+    curVal: number | undefined,
+    idxVal: number | undefined,
+    bold = false,
+  ) => (
+    <tr>
+      <td className={RIM_TDC} />
+      <td className={RIM_TDC}>{num}</td>
+      <td className={RIM_TDL + (bold ? " font-medium" : "")}>{title}</td>
+      <td className={RIM_TDC} />
+      <td className={RIM_TD} />
+      <td className={RIM_TD} />
+      <td className={RIM_TD} />
+      <td className={RIM_TD}>{rimNum(unitVal)}</td>
+      <td className={RIM_TD} />
+      <td className={RIM_TD + (bold ? " font-semibold" : "")}>{rimMoney(baseVal)}</td>
+      <td className={RIM_TD}>{rimNum(idxVal)}</td>
+      <td className={RIM_TD + (bold ? " font-semibold" : "")}>{rimMoney(curVal)}</td>
+    </tr>
+  );
+
+  return (
+    <>
+      {/* Расценка (графы 1-7) */}
+      <tr className="bg-slate-50/60">
+        <td className={RIM_TDC}>{item.num}</td>
+        <td className={RIM_TDL + " font-mono"}>{item.code}</td>
+        <td className={RIM_TDL + " font-semibold"}>{item.name}</td>
+        <td className={RIM_TDC}>{item.unit}</td>
+        <td className={RIM_TD}>{rimNum(item.qty_unit ?? item.qty)}</td>
+        <td className={RIM_TD}>{rimNum(qtyCoef)}</td>
+        <td className={RIM_TD}>{rimNum(item.qty)}</td>
+        <td className={RIM_TD} />
+        <td className={RIM_TD} />
+        <td className={RIM_TD} />
+        <td className={RIM_TD} />
+        <td className={RIM_TD} />
+      </tr>
+
+      {/* Формула объёма («Объем=Расчет / 100», «Объем=90*1.02») */}
+      {!!item.qty_formula && (
+        <tr>
+          <td className={RIM_TDC} />
+          <td className={RIM_TDC} />
+          <td className={RIM_TDL + " italic text-slate-500"}>Объем={item.qty_formula}</td>
+          <td className={RIM_TDC} colSpan={9} />
+        </tr>
+      )}
+
+      {/* 1. ОТ — оплата труда рабочих */}
+      {(bimHas(item.ot_base) || bimHas(item.ot_cur)) &&
+        elemRow("1", "ОТ", item.unit_ot, item.ot_base, item.ot_cur, item.indices_map?.ot)}
+
+      {/* 2. ЭМ — эксплуатация машин и механизмов */}
+      {(bimHas(item.em_base) || bimHas(item.em_cur)) &&
+        elemRow("2", "ЭМ", item.unit_em, item.em_base, item.em_cur, item.indices_map?.em)}
+
+      {/* 3. в т.ч. ОТм — оплата труда машинистов */}
+      {(bimHas(item.otm_base) || bimHas(item.otm_cur)) &&
+        elemRow("3", "в т.ч. ОТм", item.unit_otm, item.otm_base, item.otm_cur, item.indices_map?.ot)}
+
+      {/* 4. М — материальные ресурсы */}
+      {(bimHas(item.mat_base) || bimHas(item.mat_cur)) &&
+        elemRow("4", "М", item.unit_mat, item.mat_base, item.mat_cur, item.indices_map?.mat)}
+
+      {/* ЗТ / ЗТм — нормативные затраты труда */}
+      {(bimHas(item.unit_zt) || bimHas(item.zt)) && (
+        <tr>
+          <td className={RIM_TDC} />
+          <td className={RIM_TDC} />
+          <td className={RIM_TDL}>ЗТ</td>
+          <td className={RIM_TDC}>чел.-ч</td>
+          <td className={RIM_TD}>{rimNum(item.unit_zt ?? (item.qty ? item.zt && item.zt / item.qty : item.zt))}</td>
+          <td className={RIM_TD} />
+          <td className={RIM_TD}>{rimNum(item.zt)}</td>
+          <td className={RIM_TD} colSpan={5} />
+        </tr>
+      )}
+      {(bimHas(item.unit_ztm) || bimHas(item.ztm)) && (
+        <tr>
+          <td className={RIM_TDC} />
+          <td className={RIM_TDC} />
+          <td className={RIM_TDL}>ЗТм</td>
+          <td className={RIM_TDC}>чел.-ч</td>
+          <td className={RIM_TD}>{rimNum(item.unit_ztm ?? (item.qty ? item.ztm && item.ztm / item.qty : item.ztm))}</td>
+          <td className={RIM_TD} />
+          <td className={RIM_TD}>{rimNum(item.ztm)}</td>
+          <td className={RIM_TD} colSpan={5} />
+        </tr>
+      )}
+
+      {/* Итого по расценке (прямые затраты) */}
+      <tr>
+        <td className={RIM_TDC} />
+        <td className={RIM_TDC} />
+        <td className={RIM_TDL + " border-t border-slate-300 font-medium"}>Итого по расценке</td>
+        <td className={RIM_TDC} />
+        <td className={RIM_TD} />
+        <td className={RIM_TD} />
+        <td className={RIM_TD} />
+        <td className={RIM_TD}>{rimNum(item.unit_pz)}</td>
+        <td className={RIM_TD} />
+        <td className={RIM_TD + " border-t border-slate-300 font-medium"}>{rimMoney(item.direct_base)}</td>
+        <td className={RIM_TD} />
+        <td className={RIM_TD} />
+      </tr>
+
+      {/* ФОТ */}
+      {(bimHas(item.fot_base) || bimHas(item.fot_cur)) && (
+        <tr>
+          <td className={RIM_TDC} />
+          <td className={RIM_TDC} />
+          <td className={RIM_TDL}>ФОТ</td>
+          <td className={RIM_TDC} colSpan={7} />
+          <td className={RIM_TD}>{rimMoney(item.fot_base)}</td>
+          <td className={RIM_TD} />
+          <td className={RIM_TD}>{rimMoney(item.fot_cur)}</td>
+        </tr>
+      )}
+
+      {/* НР и СП */}
+      {item.nr && (
+        <tr>
+          <td className={RIM_TDC} />
+          <td className={RIM_TDL}>
+            {item.nr.code}
+            {item.nr.coeff_reasons ? `_${item.nr.coeff_reasons}` : ""}
+          </td>
+          <td className={RIM_TDL}>
+            НР <i>({item.nr.name})</i>
+          </td>
+          <td className={RIM_TDC}>%</td>
+          <td className={RIM_TD}>{rimNum(item.nr.base_rate)}</td>
+          <td className={RIM_TD} />
+          <td className={RIM_TD}>{rimNum(item.nr.rate)}</td>
+          <td className={RIM_TD} />
+          <td className={RIM_TD} />
+          <td className={RIM_TD}>{rimMoney(item.nr.value_base)}</td>
+          <td className={RIM_TD} />
+          <td className={RIM_TD}>{rimMoney(item.nr.value_cur)}</td>
+        </tr>
+      )}
+      {item.sp && (
+        <tr>
+          <td className={RIM_TDC} />
+          <td className={RIM_TDL}>
+            {item.sp.code}
+            {item.sp.coeff_reasons ? `_${item.sp.coeff_reasons}` : ""}
+          </td>
+          <td className={RIM_TDL}>
+            СП <i>({item.sp.name})</i>
+          </td>
+          <td className={RIM_TDC}>%</td>
+          <td className={RIM_TD}>{rimNum(item.sp.base_rate)}</td>
+          <td className={RIM_TD} />
+          <td className={RIM_TD}>{rimNum(item.sp.rate)}</td>
+          <td className={RIM_TD} />
+          <td className={RIM_TD} />
+          <td className={RIM_TD}>{rimMoney(item.sp.value_base)}</td>
+          <td className={RIM_TD} />
+          <td className={RIM_TD}>{rimMoney(item.sp.value_cur)}</td>
+        </tr>
+      )}
+
+      {/* Всего по позиции */}
+      <tr className="bg-slate-50/60">
+        <td className={RIM_TDC} />
+        <td className={RIM_TDC} />
+        <td className={RIM_TDL + " font-bold"}>Всего по позиции</td>
+        <td className={RIM_TDC} colSpan={6} />
+        <td className={RIM_TD + " font-bold"}>{rimMoney(item.total_base)}</td>
+        <td className={RIM_TD} />
+        <td className={RIM_TD + " font-bold"}>{rimMoney(item.total_cur)}</td>
+      </tr>
+    </>
+  );
+}
+
+/** Отдельная ресурсная позиция БИМ (материал / оборудование / перевозка):
+ *  строка ресурса + формула объёма + «Всего по позиции». */
+function BimMatItemRow({ item }: { item: BimItem }) {
+  const qtyCoef =
+    item.final_coefs && bimHas(item.final_coefs["Расход"]) ? item.final_coefs["Расход"] : 1;
+  const totalBase = item.item_total_base ?? item.total_base;
+  const totalCur = item.item_total_cur ?? item.total_cur;
+  return (
+    <>
+      <tr>
+        <td className={RIM_TDC}>{item.num}</td>
+        <td className={RIM_TDL + " font-mono"}>{item.code}</td>
+        <td className={RIM_TDL}>{item.name}</td>
+        <td className={RIM_TDC}>{item.unit}</td>
+        <td className={RIM_TD}>{rimNum(item.qty_per_unit ?? item.qty)}</td>
+        <td className={RIM_TD}>{rimNum(qtyCoef)}</td>
+        <td className={RIM_TD}>{rimNum(item.qty)}</td>
+        <td className={RIM_TD}>{rimMoney(item.price_base_unit)}</td>
+        <td className={RIM_TD} />
+        <td className={RIM_TD}>{rimMoney(item.total_base)}</td>
+        <td className={RIM_TD}>{rimNum(item.index)}</td>
+        <td className={RIM_TD}>{rimMoney(item.total_cur)}</td>
+      </tr>
+      {!!item.qty_formula && (
+        <tr>
+          <td className={RIM_TDC} />
+          <td className={RIM_TDC} />
+          <td className={RIM_TDL + " italic text-slate-500"}>Объем={item.qty_formula}</td>
+          <td className={RIM_TDC} colSpan={9} />
+        </tr>
+      )}
+      <tr className="bg-slate-50/60">
+        <td className={RIM_TDC} />
+        <td className={RIM_TDC} />
+        <td className={RIM_TDL + " font-bold"}>Всего по позиции</td>
+        <td className={RIM_TDC} colSpan={6} />
+        <td className={RIM_TD + " font-bold"}>{rimMoney(totalBase)}</td>
+        <td className={RIM_TD} />
+        <td className={RIM_TD + " font-bold"}>{rimMoney(totalCur)}</td>
+      </tr>
+    </>
+  );
+}
+
+/** Концевик раздела ЛСР БИМ (SectionPrice): прямые затраты, элементы,
+ *  ПНР (прочие затраты), ФОТ/НР/СП, всего по разделу, справочно ЗТ. */
+function BimSectionEndRows({ section }: { section: BimSection }) {
+  const isPnr = bimHas(section.other_base) || bimHas(section.other_cur);
+  return (
+    <>
+      <tr className="bg-slate-100">
+        <td className={RIM_TDL + " font-bold"} colSpan={12}>
+          Итоги по разделу {section.num} {section.name ?? ""}
+        </td>
+      </tr>
+      <BimTotalRow label="Всего прямые затраты (справочно)" base={section.direct_base} cur={section.direct_cur} />
+      <BimTotalRow label="в том числе" italic />
+      <BimTotalRow label="Оплата труда рабочих" base={section.ot_base} cur={section.ot_cur} indent={1} />
+      {bimHas(section.mach_base) && <BimTotalRow label="Эксплуатация машин и механизмов" base={section.mach_base} cur={section.mach_cur} indent={1} />}
+      {bimHas(section.mat_base) && <BimTotalRow label="Материальные ресурсы" base={section.mat_base} cur={section.mat_cur} indent={1} />}
+      {isPnr && (
+        <>
+          <BimTotalRow label="Прочие затраты" base={section.other_base} cur={section.other_cur} />
+          <BimTotalRow label="Пусконаладочные работы" base={section.other_base} cur={section.other_cur} />
+          <BimTotalRow label="в том числе" italic />
+          <BimTotalRow label="оплата труда" base={section.ot_base} cur={section.ot_cur} indent={1} />
+          <BimTotalRow label="накладные расходы" base={section.nr_base} cur={section.nr_cur} indent={1} />
+          <BimTotalRow label="сметная прибыль" base={section.sp_base} cur={section.sp_cur} indent={1} />
+        </>
+      )}
+      <BimTotalRow label="Всего ФОТ (справочно)" base={section.fot_base} cur={section.fot_cur} />
+      <BimTotalRow label="Всего накладные расходы (справочно)" base={section.nr_base} cur={section.nr_cur} />
+      <BimTotalRow label="Всего сметная прибыль (справочно)" base={section.sp_base} cur={section.sp_cur} />
+      <BimTotalRow label={`Всего по разделу ${section.num} ${section.name ?? ""}`} base={section.total_base} cur={section.total_cur} bold />
+      <BimTotalRow label="справочно:" bold />
+      <BimTotalRow label="Затраты труда рабочих" zt={section.zt} indent={1} />
+      <BimTotalRow label="Затраты труда машинистов" zt={section.ztm} indent={1} />
+    </>
+  );
+}
+
+/** «ИТОГИ ПО СМЕТЕ» (EstimatePrice → Summary + виды работ). */
+function BimCommonTotals({ doc }: { doc: PackageDocument }) {
+  const p = doc.estimate_price;
+  if (!p) return null;
+  const isPnr = bimHas(p.other_base) || bimHas(p.other_cur);
+  return (
+    <tbody>
+      <tr className="bg-slate-100">
+        <td className={RIM_TDL + " font-bold"} colSpan={12}>
+          ИТОГИ ПО СМЕТЕ
+        </td>
+      </tr>
+      {bimHas(p.building_cur) && <BimTotalRow label="ВСЕГО строительные работы" base={p.building_base} cur={p.building_cur} bold />}
+      {bimHas(p.mounting_cur) && <BimTotalRow label="ВСЕГО монтажные работы" base={p.mounting_base} cur={p.mounting_cur} bold />}
+      {bimHas(p.equip_cur) && <BimTotalRow label="ВСЕГО оборудование" base={p.equip_base} cur={p.equip_cur} bold />}
+      <BimTotalRow label="Всего прямые затраты (справочно)" base={p.direct_base} cur={p.direct_cur} />
+      <BimTotalRow label="в том числе" italic />
+      <BimTotalRow label="Оплата труда рабочих" base={p.ot_base} cur={p.ot_cur} indent={1} />
+      {bimHas(p.mach_base) && <BimTotalRow label="Эксплуатация машин и механизмов" base={p.mach_base} cur={p.mach_cur} indent={1} />}
+      {bimHas(p.mat_base) && <BimTotalRow label="Материальные ресурсы" base={p.mat_base} cur={p.mat_cur} indent={1} />}
+      {isPnr && (
+        <>
+          <BimTotalRow label="Прочие затраты" base={p.other_base} cur={p.other_cur} />
+          <BimTotalRow label="Пусконаладочные работы" base={p.other_base} cur={p.other_cur} />
+          <BimTotalRow label="в том числе" italic />
+          <BimTotalRow label="оплата труда" base={p.ot_base} cur={p.ot_cur} indent={1} />
+          <BimTotalRow label="накладные расходы" base={p.nr_base} cur={p.nr_cur} indent={1} />
+          <BimTotalRow label="сметная прибыль" base={p.sp_base} cur={p.sp_cur} indent={1} />
+        </>
+      )}
+      <BimTotalRow label="ВСЕГО ПО СМЕТЕ" base={p.total_base} cur={p.total_cur} bold />
+      <BimTotalRow label="Всего ФОТ (справочно)" base={p.fot_base} cur={p.fot_cur} />
+      <BimTotalRow label="Всего накладные расходы (справочно)" base={p.nr_base} cur={p.nr_cur} />
+      <BimTotalRow label="Всего сметная прибыль (справочно)" base={p.sp_base} cur={p.sp_cur} />
+      <BimTotalRow label="Справочно" bold />
+      <BimTotalRow label="Затраты труда рабочих" zt={p.zt} indent={1} />
+      <BimTotalRow label="Затраты труда машинистов" zt={p.ztm} indent={1} />
+      {(bimHas(p.idle_base) || bimHas(p.idle_cur)) && <BimTotalRow label="ПНР «вхолостую»" base={p.idle_base} cur={p.idle_cur} bold />}
+      {(bimHas(p.load_base) || bimHas(p.load_cur)) && <BimTotalRow label="ПНР «под нагрузкой»" base={p.load_base} cur={p.load_cur} bold />}
+    </tbody>
+  );
+}
+
+/** Шапка выходной формы ЛСР БИМ (реквизиты — те же блоки Legal, что у РИМ). */
+function BimHeader({ doc }: { doc: PackageDocument }) {
+  const legalNames = [
+    doc.legal_main?.name,
+    doc.legal_metodology?.name,
+    doc.legal_overheads?.name,
+    doc.legal_profits?.name,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const legalOrders = [
+    doc.legal_main?.orders,
+    doc.legal_metodology?.orders,
+    doc.legal_overheads?.orders,
+    doc.legal_profits?.orders,
+  ]
+    .filter(Boolean)
+    .join("; ");
+  const costs = doc.costs ?? {};
+  const th = (v?: number) => (v ? rimThousand(v) : "");
+  const thPair = (v?: number, b?: number) =>
+    v ? `${rimThousand(v)}${b ? ` (${rimThousand(b)})` : ""}` : "";
+
+  return (
+    <div className="mb-5">
+      <RimHeadRow label="Наименование программного продукта" value={doc.soft} />
+      <RimHeadRow label="Наименование редакции сметных нормативов" value={legalNames} />
+      <RimHeadRow
+        label="Реквизиты приказа Минстроя России об утверждении дополнений и изменений к сметным нормативам"
+        value={legalOrders}
+      />
+      <RimHeadRow
+        label="Реквизиты письма Минстроя России об индексах изменения сметной стоимости строительства, включаемые в федеральный реестр сметных нормативов и размещаемые в ФГИС ценообразования в строительстве"
+        value={[doc.legal_indexes?.name, doc.legal_indexes?.orders].filter(Boolean).join("; ")}
+      />
+      <RimHeadRow
+        label="Реквизиты нормативного правового акта об утверждении оплаты труда"
+        value={doc.salary}
+      />
+      <RimHeadRow label="Наименование субъекта Российской Федерации" value={doc.region} />
+      <RimHeadRow label="Наименование зоны субъекта Российской Федерации" value={doc.price_zone} />
+
+      <div className="mt-4 text-center text-base font-semibold text-slate-900">{doc.construction_name || doc.name}</div>
+      <div className="text-center text-xs italic text-slate-400">(наименование стройки)</div>
+      <div className="mt-2 text-center text-sm text-slate-900">{doc.object_name}</div>
+      <div className="text-center text-xs italic text-slate-400">(наименование объекта капитального строительства)</div>
+
+      <h3 className="mt-4 text-center text-lg font-bold text-slate-900">
+        {String(doc.full_num || "").startsWith("ЛОКАЛЬНЫЙ")
+          ? doc.full_num
+          : `ЛОКАЛЬНЫЙ СМЕТНЫЙ РАСЧЕТ (СМЕТА) № ${doc.full_num || doc.short_num || ""}`}
+      </h3>
+      <div className="text-center text-sm text-slate-900">{doc.name}</div>
+      <div className="text-center text-xs italic text-slate-400">(наименование работ и затрат)</div>
+
+      <div className="mt-4 grid gap-x-8 gap-y-1 text-sm md:grid-cols-2">
+        <div className="flex gap-2">
+          <span className="shrink-0 text-slate-500">Составлен</span>
+          <span className="flex-1 border-b border-slate-300 pb-0.5 text-center font-medium">базисно-индексным</span>
+          <span className="shrink-0 text-slate-500">методом</span>
+        </div>
+        <div />
+        <div className="flex gap-2">
+          <span className="shrink-0 text-slate-500">Основание</span>
+          <span className="flex-1 border-b border-slate-300 pb-0.5 text-slate-900">{doc.reason || "—"}</span>
+        </div>
+        <div className="text-xs italic text-slate-400">(проектная и (или) иная техническая документация)</div>
+      </div>
+
+      <div className="mt-4 grid gap-x-8 text-sm md:grid-cols-2">
+        <div>
+          <div className="flex gap-2">
+            <span className="shrink-0 font-semibold">Составлен(а) в текущем (базисном) уровне цен</span>
+            <span className="flex-1 border-b border-slate-300 pb-0.5 text-right">
+              {doc.current_price_level}
+              {doc.base_price_date ? ` (${doc.base_price_date})` : ""}
+            </span>
+          </div>
+          <div className="mt-3 flex gap-2">
+            <span className="shrink-0 font-semibold">Сметная стоимость</span>
+            <span className="flex-1 border-b border-slate-300 pb-0.5 text-right">
+              {thPair(costs.total_rub, costs.total_base_rub)}
+            </span>
+            <span className="shrink-0 text-slate-500">тыс. руб.</span>
+          </div>
+          <div className="mt-1 pl-4 italic text-slate-500">в том числе:</div>
+          <div className="mt-1 flex gap-2">
+            <span className="shrink-0 font-semibold">строительных работ</span>
+            <span className="flex-1 border-b border-slate-300 pb-0.5 text-right">
+              {thPair(costs.building_rub, costs.building_base_rub)}
+            </span>
+            <span className="shrink-0 text-slate-500">тыс. руб.</span>
+          </div>
+          <div className="mt-1 flex gap-2">
+            <span className="shrink-0 font-semibold">монтажных работ</span>
+            <span className="flex-1 border-b border-slate-300 pb-0.5 text-right">
+              {thPair(costs.mounting_rub, costs.mounting_base_rub)}
+            </span>
+            <span className="shrink-0 text-slate-500">тыс. руб.</span>
+          </div>
+          <div className="mt-1 flex gap-2">
+            <span className="shrink-0 font-semibold">оборудования</span>
+            <span className="flex-1 border-b border-slate-300 pb-0.5 text-right">
+              {thPair(costs.equipment_rub, costs.equipment_base_rub)}
+            </span>
+            <span className="shrink-0 text-slate-500">тыс. руб.</span>
+          </div>
+          <div className="mt-1 flex gap-2">
+            <span className="shrink-0 font-semibold">прочих затрат</span>
+            <span className="flex-1 border-b border-slate-300 pb-0.5 text-right">
+              {thPair(costs.other_rub, costs.other_base_rub)}
+            </span>
+            <span className="shrink-0 text-slate-500">тыс. руб.</span>
+          </div>
+        </div>
+        <div>
+          <div className="flex gap-2">
+            <span className="shrink-0 text-slate-500">Средства на оплату труда рабочих</span>
+            <span className="flex-1 border-b border-slate-300 pb-0.5 text-right">
+              {th(costs.ot_rub)}
+              {costs.ot_base_rub ? ` (${th(costs.ot_base_rub)})` : ""} тыс. руб.
+            </span>
+          </div>
+          <div className="mt-1 flex gap-2">
+            <span className="shrink-0 text-slate-500">Нормативные затраты труда рабочих</span>
+            <span className="flex-1 border-b border-slate-300 pb-0.5 text-right">
+              {rimNum(costs.zt_total)} чел.час.
+            </span>
+          </div>
+          <div className="mt-1 flex gap-2">
+            <span className="shrink-0 text-slate-500">Нормативные затраты труда машинистов</span>
+            <span className="flex-1 border-b border-slate-300 pb-0.5 text-right">
+              {rimNum(costs.ztm_total)} чел.час.
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Полная выходная форма ЛСР БИМ: шапка, 12-графная таблица с подстроками
+ *  элементов затрат (СМР и ПНР), концевики разделов, итоги по смете, подписи. */
+function LsrBimView({ doc }: { doc: PackageDocument }) {
+  const sections = (doc.sections ?? []) as BimSection[];
+
+  return (
+    <div className="mt-2">
+      <BimHeader doc={doc} />
+
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[1020px] border-collapse text-xs">
+          <thead>
+            <tr className="bg-slate-50 text-center text-[11px] uppercase tracking-wide text-slate-500">
+              <th className="border border-slate-200 px-1.5 py-1.5" rowSpan={2}>
+                № п/п
+              </th>
+              <th className="border border-slate-200 px-1.5 py-1.5" rowSpan={2}>
+                Обоснование
+              </th>
+              <th className="border border-slate-200 px-1.5 py-1.5" rowSpan={2}>
+                Наименование работ и затрат
+              </th>
+              <th className="border border-slate-200 px-1.5 py-1.5" rowSpan={2}>
+                Единица измерения
+              </th>
+              <th className="border border-slate-200 px-1.5 py-1.5" colSpan={3}>
+                Количество
+              </th>
+              <th className="border border-slate-200 px-1.5 py-1.5" colSpan={3}>
+                Сметная стоимость в базисном уровне цен (в текущем уровне цен (гр. 8) для ресурсов, отсутствующих в ФРСН), руб.
+              </th>
+              <th className="border border-slate-200 px-1.5 py-1.5" rowSpan={2}>
+                Индексы
+              </th>
+              <th className="border border-slate-200 px-1.5 py-1.5" rowSpan={2}>
+                Сметная стоимость в текущем уровне цен, руб.
+              </th>
+            </tr>
+            <tr className="bg-slate-50 text-center text-[11px] text-slate-500">
+              <th className="border border-slate-200 px-1.5 py-1.5">на единицу</th>
+              <th className="border border-slate-200 px-1.5 py-1.5">коэффициенты</th>
+              <th className="border border-slate-200 px-1.5 py-1.5">всего с учетом коэффициентов</th>
+              <th className="border border-slate-200 px-1.5 py-1.5">на единицу</th>
+              <th className="border border-slate-200 px-1.5 py-1.5">коэффициенты</th>
+              <th className="border border-slate-200 px-1.5 py-1.5">всего</th>
+            </tr>
+            <tr className="bg-slate-50 text-center text-[11px] text-slate-400">
+              {Array.from({ length: 12 }, (_, i) => (
+                <th key={i} className="border border-slate-200 px-1.5 py-0.5 font-medium">
+                  {i + 1}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          {sections.length > 0 ? (
+            sections.map((sec) => (
+              <tbody key={sec.num}>
+                <tr>
+                  <td className={RIM_TDL + " bg-slate-100 font-bold"} colSpan={12}>
+                    Раздел {sec.num}. {sec.name ?? ""}
+                  </td>
+                </tr>
+                {(sec.items ?? []).map((it, i) =>
+                  it.is_work ? <BimItemRows key={i} item={it} /> : <BimMatItemRow key={i} item={it} />
+                )}
+                <BimSectionEndRows section={sec} />
+              </tbody>
+            ))
+          ) : (
+            <tbody>
+              {((doc.items ?? []) as BimItem[]).map((it, i) =>
+                it.is_work ? <BimItemRows key={i} item={it} /> : <BimMatItemRow key={i} item={it} />
+              )}
+            </tbody>
+          )}
+          <BimCommonTotals doc={doc} />
+        </table>
+      </div>
+
+      {/* Подписи */}
+      {(doc.compose_fio || doc.verify_fio) && (
+        <div className="mt-6 grid gap-x-8 gap-2 text-sm md:grid-cols-2">
+          <div>
+            <div className="flex gap-2">
+              <span className="shrink-0 text-slate-500">Составил</span>
+              <span className="flex-1 border-b border-slate-300 pb-0.5 text-center">{doc.compose_fio || ""}</span>
+            </div>
+            <div className="text-xs italic text-slate-400">[должность, подпись (инициалы, фамилия)]</div>
+          </div>
+          <div>
+            <div className="flex gap-2">
+              <span className="shrink-0 text-slate-500">Проверил</span>
+              <span className="flex-1 border-b border-slate-300 pb-0.5 text-center">{doc.verify_fio || ""}</span>
+            </div>
+            <div className="text-xs italic text-slate-400">[должность, подпись (инициалы, фамилия)]</div>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 

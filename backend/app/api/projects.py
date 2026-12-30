@@ -1076,7 +1076,13 @@ async def get_audit_run_result(project_id: int, run_id: int, user=Depends(get_cu
     result["finished_at"] = run["finished_at"]
     return result
 
-def _run_excel_from_protocol_sync(project_id: int, run_id: int):
+def _run_excel_from_protocol_sync(
+    project_id: int,
+    run_id: int,
+    severity: Optional[str] = None,
+    rule_code: Optional[str] = None,
+    filename: Optional[str] = None,
+):
     con = _conn()
     try:
         run = _get_run_or_404(con, project_id, run_id)
@@ -1087,12 +1093,30 @@ def _run_excel_from_protocol_sync(project_id: int, run_id: int):
         raise HTTPException(
             status_code=404, detail="Полный протокол этой проверки не сохранён"
         )
-    # Кэш готового Excel рядом с JSONL-протоколом: книга собирается один раз,
-    # повторные скачивания отдают файл с диска без пересборки (быстро и без
-    # нагрузки на CPU). Пересобираем только если JSONL обновился.
+    # Выгрузка по установленному фильтру (значимость/правило/документ):
+    # протокол фильтруется теми же условиями, что и постраничный просмотр,
+    # Excel собирается на лету (без кэша — комбинаций фильтра много).
+    if severity or rule_code or filename:
+        issues: List[AuditIssue] = []
+        with path.open("r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                it = json.loads(line)
+                if severity and it.get("severity") != severity:
+                    continue
+                if rule_code and it.get("rule_code") != rule_code:
+                    continue
+                if filename and (it.get("filename") or "Пакет в целом") != filename:
+                    continue
+                issues.append(AuditIssue(**it))
+        return io.BytesIO(export_issues_to_excel(issues).getvalue())
+    # Полный протокол: кэш готового Excel рядом с JSONL — книга собирается
+    # один раз, повторные скачивания отдают файл с диска без пересборки.
     excel_path = path.with_suffix(".xlsx")
     if not excel_path.exists() or excel_path.stat().st_mtime < path.stat().st_mtime:
-        issues: List[AuditIssue] = []
+        issues = []
         with path.open("r", encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
@@ -1110,13 +1134,22 @@ def _run_excel_from_protocol_sync(project_id: int, run_id: int):
     "/{project_id}/audit-runs/{run_id}/protocol-excel",
     summary="Полный Protocol_Audit.xlsx из сохранённого протокола (без повторной проверки)",
 )
-async def audit_run_protocol_excel(project_id: int, run_id: int, user=Depends(get_current_user)):
+async def audit_run_protocol_excel(
+    project_id: int,
+    run_id: int,
+    severity: Optional[str] = None,
+    rule_code: Optional[str] = None,
+    filename: Optional[str] = None,
+    user=Depends(get_current_user),
+):
     con = _conn()
     try:
         _require_project_access(con, project_id, user)
     finally:
         con.close()
-    excel_stream = await asyncio.to_thread(_run_excel_from_protocol_sync, project_id, run_id)
+    excel_stream = await asyncio.to_thread(
+        _run_excel_from_protocol_sync, project_id, run_id, severity, rule_code, filename
+    )
     return StreamingResponse(
         excel_stream,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

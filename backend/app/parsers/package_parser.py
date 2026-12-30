@@ -2015,38 +2015,6 @@ def _parse_ssrss_signatures(root: etree._Element) -> list[dict]:
     return out
 
 
-def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
-    """Разбирает любой документ ГГЭ (ЛС, ОСР, ССР, КА, ВОР, ПЗ сметная, ПЗ проектная) по XSD-схемам Минстроя."""
-    root = etree.fromstring(xml_bytes, parser=_SAFE_XML_PARSER)
-    meta_type = _txt(root, ".//*[local-name()='Meta']/*[local-name()='File']/*[local-name()='Type']")
-
-    type_map = {
-        "ЛС": "ЛСР",
-        "ОСР": "ОСР",
-        "ССР": "ССРСС",
-        "КА": "КА",
-        "Ведомость объемов работ": "ВОР",
-        "Пояснительная записка": "ПЗ",
-        "ПЗ": "ПЗ",
-    }
-    if etree.QName(root).localname == "ExplanatoryNote":
-        # ПЗ проектной документации: корень ExplanatoryNote, блока Meta/File/Type нет
-        doc_type = "ПЗ проектная"
-    else:
-        doc_type = type_map.get(meta_type, "ЛСР")
-
-    if doc_type == "ПЗ":
-        # ПЗ двух видов: сметная (содержит блок ExplanatoryNoteEstimate — парсим полностью)
-        # и проектная (не парсим и в обработчик не включаем). Различаем по наличию сметной части.
-        schema_loc = " ".join(str(v) for v in root.attrib.values())
-        if root.xpath("./*[local-name()='ExplanatoryNoteEstimate']") or "ExplanatoryNoteEstimate" in schema_loc:
-            doc_type = "ПЗ сметная"
-        else:
-            doc_type = "ПЗ проектная"
-    construction_name, object_name = _extract_construction_and_object(root, doc_type)
-    header_meta = _extract_common_header_meta(root)
-
-    # 1. ЛОКАЛЬНЫЙ СМЕТНЫЙ РАСЧЕТ (БИМ / РИМ)
 
 # 2. Внутри parse_gge_document(...) в ветке `if doc_type == "ЛСР":`
 #    сразу после определения `method` вставьте:
@@ -2126,7 +2094,24 @@ def parse_gge_document(filename: str, xml_bytes: bytes) -> dict:
 
         if method == "БИМ":
             bim_doc = parse_bim_lsr(filename, xml_bytes)
+            # Шапка выходной формы БИМ: программный продукт, редакции
+            # нормативов, приказы-дополнения, письмо об индексах, оплата
+            # труда, субъект и зона, подписи — те же блоки Legal, что у РИМ.
+            bim_header = _extract_lsr_rim(root)
             bim_doc.update({
+                "soft": bim_header.get("soft"),
+                "export_datetime": bim_header.get("export_datetime"),
+                "legal_main": bim_header.get("legal_main"),
+                "legal_metodology": bim_header.get("legal_metodology"),
+                "legal_overheads": bim_header.get("legal_overheads"),
+                "legal_profits": bim_header.get("legal_profits"),
+                "legal_indexes": bim_header.get("legal_indexes"),
+                "salary": bim_header.get("salary"),
+                "region": bim_header.get("region"),
+                "subregion": bim_header.get("subregion"),
+                "reason": bim_header.get("reason"),
+                "compose_fio": bim_header.get("compose_fio"),
+                "verify_fio": bim_header.get("verify_fio"),
                 "short_num": s_num,
                 "current_price_level": cur_price_level,
                 "snb_name": snb_name,

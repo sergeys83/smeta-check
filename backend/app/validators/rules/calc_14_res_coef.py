@@ -73,14 +73,14 @@ def _calc_expected_final_by_target(coef_rows: List[dict], has_bim_otm_surcharge:
         if "ЗТ" in upper_to_orig and "ОТ" not in upper_to_orig:
             row_map["ОТ"] = row_map[upper_to_orig["ЗТ"]]
             upper_to_orig["ОТ"] = "ОТ"
+
         if "ЗТМ" in upper_to_orig:
             ztm_val = row_map[upper_to_orig["ЗТМ"]]
-            if "ОТМ" not in upper_to_orig:
+            if "ОТМ" not in upper_to_orig or has_bim_otm_surcharge:
                 row_map["ОТМ"] = ztm_val
-            elif has_bim_otm_surcharge:
-                # В БИМ поправочный коэффициент к ОТМ вынесен в отдельную строку доплаты машинистам,
-                # поэтому в Final.ОТМ расценки остаётся только коэффициент расхода ЗТМ
-                row_map["ОТМ"] = ztm_val
+        elif has_bim_otm_surcharge and "ОТМ" in upper_to_orig:
+            # Надбавка к ОТМ без изменения ЗТМ в БИМ вынесена в отдельную строку доплаты машинистам
+            row_map[upper_to_orig["ОТМ"]] = 1.0
 
         for target, val in row_map.items():
             acc[target] = acc.get(target, 1.0) * val
@@ -505,7 +505,11 @@ def coef_01_09_resource_cost_coefficient(package: dict, ctx: dict) -> List[Audit
                 # Игнорируем перенос общих коэффициентов расценки на внутренние ресурсы
                 if not sub.get("is_unaccounted") and not sub.get("is_refined_override"):
                     continue
+                # Игнорируем служебную строку доплаты к оплате труда машинистов в БИМ
+                if sub.get("is_refined_override") and str(sub.get("res_type") or "") == "Machine":
+                    continue
                 has_c, c_val, detail = _has_cost_coeff(sub)
+
                 if has_c:
                     r_code = str(sub.get("code") or "").strip()
                     issues.append(
@@ -583,10 +587,10 @@ def calc_14_11_tsn_115_125_coefficients(package: dict, ctx: dict) -> List[AuditI
                             doc_type="ЛСР",
                             smeta_num=lsr_num,
                             position=pos,
-                            check_name="Запрет применения коэффициентов 1,15 / 1,25 (ТСН) в сметах по федеральной ФСНБ",
+                            check_name="Запрет применения коэффициентов 1,15 / 1,25 в сметах по федеральной ФСНБ",
                             description=(
                                 f"В позиции {pos} ({code}) ЛСР ({lsr_num}), составленной по федеральной СНБ, "
-                                f"применен коэффициент 1,15 / 1,25 (ТСН): «{reason or name}»."
+                                f"применен коэффициент 1,15 / 1,25 : «{reason or name}»."
                             ),
                             expected="Применение поправок согласно Методике № 421/пр (без коэффициентов ТСН 1,15/1,25)",
                             actual=reason or name,
